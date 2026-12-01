@@ -732,6 +732,14 @@ tr.st-done{border-right-color:var(--txt3) !important;opacity:.7;}
       <div id="crmListPane">
         <div class="filters">
           <div class="search-box"><span>🔍</span><input placeholder="ابحث باسم الموكل أو هاتفه..." id="crmSearch" oninput="crmSearchInput()"></div>
+          <select class="filter-select" id="crmTypeFilter" onchange="crmRenderList()" title="خيارات العرض">
+            <option value="">عرض: الكل</option>
+            <option value="company">🏢 الشركات فقط</option>
+            <option value="person">👤 الأفراد فقط</option>
+            <option value="parent">🏢 الشركات الأم (لها تابعة)</option>
+            <option value="sub">↳ الشركات التابعة</option>
+            <option value="standalone">🏢 شركات مستقلة (بدون أم ولا تابعة)</option>
+          </select>
           <button class="btn btn-gold btn-sm" id="crmAddBtn" onclick="crmOpenForm()">+ موكل جديد</button>
           <button class="btn btn-outline btn-sm" id="crmConsolBtn" style="display:none;" onclick="crmOpenConsol()">🧩 أداة تجميع القضايا</button>
         </div>
@@ -5986,12 +5994,14 @@ async function crmRenderList(){
   let rows = [];
   try{ const d = await api('GET','/api/crm/clients'+(q?'?search='+encodeURIComponent(q):'')); rows = Array.isArray(d)?d:[]; }catch(e){ return; }
   if(!q) crmAll = rows;
-  document.getElementById('crmCountTitle').textContent = `الموكلون (${rows.length})`;
+  const tf = (document.getElementById('crmTypeFilter')||{}).value || '';
+  if(tf) rows = rows.filter(c=> tf==='company' ? c.client_type==='شركة' : tf==='person' ? c.client_type!=='شركة' : tf==='parent' ? c.subs_count>0 : tf==='sub' ? !!c.parent_id : (c.client_type==='شركة' && !c.parent_id && !c.subs_count));
+  document.getElementById('crmCountTitle').textContent = `الموكلون (${rows.length})${tf?' — '+document.getElementById('crmTypeFilter').selectedOptions[0].textContent.replace('عرض: ',''):''}`;
   document.getElementById('crmTb').innerHTML = rows.length ? rows.map(c=>`<tr style="cursor:pointer;" onclick="crmOpen(${c.id})">
       <td><strong>${esc(c.name)}</strong>${c.subs_count?` <span class="badge b-ended">${c.subs_count} تابعة</span>`:''}</td>
       <td>${crmTypeBadge(c.client_type)}</td><td dir="ltr" style="text-align:right;">${esc(c.phone||'—')}</td>
       <td>${esc(c.parent_name||'—')}</td><td>${c.active_cases}</td><td>${c.ended_cases}</td></tr>`).join('')
-    : `<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--txt3);">${q?'لا نتائج':'لا يوجد موكلون بعد — أضف أول موكل من الزر «+ موكل جديد»'}</td></tr>`;
+    : `<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--txt3);">${(q||tf)?'لا نتائج':'لا يوجد موكلون بعد — أضف أول موكل من الزر «+ موكل جديد»'}</td></tr>`;
 }
 function crmBackToList(silent){
   document.getElementById('crmDetailPane').style.display='none';
