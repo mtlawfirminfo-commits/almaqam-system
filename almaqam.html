@@ -746,7 +746,7 @@ tr.st-done{border-right-color:var(--txt3) !important;opacity:.7;}
         <div class="card">
           <div class="card-header"><div class="card-title" id="crmCountTitle">الموكلون</div></div>
           <div class="table-wrap"><table><thead><tr>
-            <th>الموكل</th><th>النوع</th><th>الهاتف</th><th>الشركة الأم</th><th>قضايا نشطة</th><th>قضايا منتهية</th>
+            <th style="width:44px;">#</th><th>الموكل</th><th>النوع</th><th>الهاتف</th><th>الشركة الأم</th><th>قضايا نشطة</th><th>قضايا منتهية</th>
           </tr></thead><tbody id="crmTb"></tbody></table></div>
         </div>
       </div>
@@ -6015,11 +6015,11 @@ async function crmRenderList(){
   const tf = (document.getElementById('crmTypeFilter')||{}).value || '';
   if(tf) rows = rows.filter(c=> tf==='company' ? c.client_type==='شركة' : tf==='person' ? c.client_type!=='شركة' : tf==='parent' ? c.subs_count>0 : tf==='sub' ? !!c.parent_id : (c.client_type==='شركة' && !c.parent_id && !c.subs_count));
   document.getElementById('crmCountTitle').textContent = `الموكلون (${rows.length})${tf?' — '+document.getElementById('crmTypeFilter').selectedOptions[0].textContent.replace('عرض: ',''):''}`;
-  document.getElementById('crmTb').innerHTML = rows.length ? rows.map(c=>`<tr style="cursor:pointer;" onclick="crmOpen(${c.id})">
-      <td><strong>${esc(c.name)}</strong>${c.subs_count?` <span class="badge b-ended">${c.subs_count} تابعة</span>`:''}</td>
+  document.getElementById('crmTb').innerHTML = rows.length ? rows.map((c,i)=>`<tr style="cursor:pointer;" onclick="crmOpen(${c.id})">
+      <td style="color:var(--txt3);">${i+1}</td><td><strong>${esc(c.name)}</strong>${c.subs_count?` <span class="badge b-ended">${c.subs_count} تابعة</span>`:''}</td>
       <td>${crmTypeBadge(c.client_type)}</td><td dir="ltr" style="text-align:right;">${esc(c.phone||'—')}</td>
       <td>${esc(c.parent_name||'—')}</td><td>${c.active_cases}</td><td>${c.ended_cases}</td></tr>`).join('')
-    : `<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--txt3);">${(q||tf)?'لا نتائج':'لا يوجد موكلون بعد — أضف أول موكل من الزر «+ موكل جديد»'}</td></tr>`;
+    : `<tr><td colspan="7" style="text-align:center;padding:30px;color:var(--txt3);">${(q||tf)?'لا نتائج':'لا يوجد موكلون بعد — أضف أول موكل من الزر «+ موكل جديد»'}</td></tr>`;
 }
 function crmBackToList(silent){
   document.getElementById('crmDetailPane').style.display='none';
