@@ -942,7 +942,7 @@ app.get('/api/cases/check-duplicate', auth, async (req, res) => {
 
 app.get('/api/cases', auth, async (req, res) => {
   const { search, status, assigned_to } = req.query;
-  let q = 'SELECT c.*, e.full_name as assigned_name FROM cases c LEFT JOIN employees e ON c.assigned_to=e.id WHERE 1=1';
+  let q = 'SELECT c.*, e.full_name as assigned_name, (SELECT cl.email FROM clients cl WHERE cl.id=c.client_id) AS client_email FROM cases c LEFT JOIN employees e ON c.assigned_to=e.id WHERE 1=1';
   const params = [];
   if (search) { params.push(`%${search}%`); q += ` AND (c.case_number ILIKE $${params.length} OR c.client_name ILIKE $${params.length} OR c.opponent_name ILIKE $${params.length})`; }
   if (status) { params.push(status); q += ` AND c.status=$${params.length}`; }
@@ -2575,7 +2575,7 @@ function calcFee(c) {
 async function loadFeeContracts(whereSql, params) {
   const rows = (await pool.query(
     `SELECT f.id, f.client_id, f.title, f.total_fee, f.collection_pct, to_char(f.contract_date,'YYYY-MM-DD') AS contract_date, f.notes,
-            cl.name AS client_name, cl.phone AS client_phone, cl.parent_id,
+            cl.name AS client_name, cl.phone AS client_phone, cl.email AS client_email, cl.parent_id,
             (SELECT p.name FROM clients p WHERE p.id = cl.parent_id) AS parent_name
      FROM fee_contracts f JOIN clients cl ON cl.id = f.client_id ${whereSql || ''} ORDER BY f.created_at DESC, f.id DESC`, params || [])).rows;
   if (!rows.length) return [];
@@ -2592,7 +2592,7 @@ async function loadFeeContracts(whereSql, params) {
     const payments = ps.rows.filter(x => x.contract_id === r.id).map(x => ({ id: x.id, amount: Number(x.amount), paid_date: x.paid_date, note: x.note }));
     const collections = os.rows.filter(x => x.contract_id === r.id).map(x => ({ id: x.id, amount: Number(x.amount), collected_date: x.collected_date, note: x.note }));
     const calc = calcFee({ total_fee: r.total_fee, collection_pct: r.collection_pct, installments, payments, collections });
-    return { id: r.id, client_id: r.client_id, client_name: r.client_name, client_phone: r.client_phone, parent_id: r.parent_id, parent_name: r.parent_name,
+    return { id: r.id, client_id: r.client_id, client_name: r.client_name, client_phone: r.client_phone, client_email: r.client_email, parent_id: r.parent_id, parent_name: r.parent_name,
       title: r.title, contract_date: r.contract_date, notes: r.notes,
       cases: cs.rows.filter(x => x.contract_id === r.id).map(({ contract_id, ...x }) => x), payments, collections, ...calc };
   });
@@ -2761,7 +2761,7 @@ app.get('/api/client-portal/fees', auth, async (req, res) => {
     const list = await loadFeeContracts(
       `WHERE f.client_id IN (SELECT id FROM clients WHERE id = (SELECT client_id FROM users WHERE id=$1) OR parent_id = (SELECT client_id FROM users WHERE id=$1))
           OR EXISTS (SELECT 1 FROM cases c WHERE c.client_user_id=$1 AND c.id IN (SELECT case_id FROM fee_contract_cases WHERE contract_id=f.id))`, [req.user.id]);
-    res.json(list.map(c => { const { client_phone, notes, parent_id, parent_name, ...x } = c; return x; }));
+    res.json(list.map(c => { const { client_phone, client_email, notes, parent_id, parent_name, ...x } = c; return x; }));
   } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر تحميل الأتعاب' }); }
 });
 

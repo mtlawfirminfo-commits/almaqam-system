@@ -1010,6 +1010,7 @@ tr.st-done{border-right-color:var(--txt3) !important;opacity:.7;}
           </div>
           <div style="display:flex;gap:8px;">
             <button class="btn" style="background:#25D366;color:var(--white);" onclick="sendWA()">📱 فتح واتساب</button>
+            <button class="btn" style="background:#1a56b0;color:var(--white);" onclick="sendWAEmail()">📧 إرسال بالإيميل</button>
             <button class="btn btn-outline" onclick="copyWA()">📋 نسخ</button>
           </div>
         </div>
@@ -2052,7 +2053,7 @@ async function loadEmployees(){
 
 function mapCase(c){
   return {
-    id:c.id, num:c.case_number, client:c.client_name, phone:c.client_phone,
+    id:c.id, num:c.case_number, client:c.client_name, phone:c.client_phone, email:c.client_email||'',
     opp:c.opponent_name||'—', court:c.court||'—', chamber:c.chamber||'—',
     courtNum:c.court_number||'', policeNum:c.police_number||'', prosecutionNum:c.prosecution_number||'',
     appealNum:c.appeal_number||'', cassationNum:c.cassation_number||'',
@@ -5172,6 +5173,23 @@ function buildWAMsg(caseId,type,extra){
 function previewWA(){ document.getElementById('waPreview').textContent=buildWAMsg(document.getElementById('waCase').value,document.getElementById('waType').value,document.getElementById('waExtra').value); }
 function populateWA(){ previewWA(); }
 
+// ── الإرسال بالإيميل (يفتح نافذة كتابة Gmail جاهزة بالنص والعنوان) ──
+function openMailCompose(email, subject, body, win){
+  const url = 'https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(email)+'&su='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+  if(win && !win.closed) win.location.href = url; else window.open(url,'_blank');
+}
+function sendWAEmail(){
+  const cId = document.getElementById('waCase').value;
+  const c = cases.find(x=>x.id===parseInt(cId));
+  if(!c){ toast('اختر قضية أولاً',true); return; }
+  const type = document.getElementById('waType').value;
+  const msg = buildWAMsg(cId, type, document.getElementById('waExtra').value);
+  const subj = {session:'تذكير بجلسة',decision:'قرار المحكمة',postpone:'تأجيل الجلسة',update:'تحديث بخصوص قضيتكم'}[type] || 'إشعار';
+  if(!c.email){ try{ navigator.clipboard.writeText(msg); }catch(e){} toast('لا يوجد إيميل مسجل لهذا الموكل — أضفه من صفحة الموكل (الموكلون). تم نسخ الرسالة',true); return; }
+  openMailCompose(c.email, subj+' — قضية رقم '+c.num, msg);
+  waLog.unshift({caseNum:c.num,client:c.client,type:'إيميل',time:new Date().toLocaleString('ar-KW'),by:currentUser.full_name});
+  toast('📧 فُتحت رسالة الإيميل — راجعها واضغط إرسال');
+}
 function sendWA(){
   const cId=document.getElementById('waCase').value;
   const c=cases.find(x=>x.id===parseInt(cId));
@@ -6111,7 +6129,7 @@ function feeRenderDetail(){
   if(c.schedule.length){
     h += `<div style="font-weight:700;margin:14px 0 6px;">📅 جدول الدفعات</div><div class="table-wrap"><table><thead><tr><th>الدفعة</th><th>الاستحقاق</th><th>المبلغ</th><th>المسدد</th><th>الحالة</th><th></th></tr></thead><tbody>`
       + c.schedule.map(s=>`<tr><td>${esc(s.label)}</td><td>${s.due_date?fd(s.due_date):'—'}</td><td>${money(s.amount)}</td><td>${money(s.paid_amount)}</td><td>${stLbl[s.status]}</td>
-        <td>${s.status!=='paid'?`<button class="btn btn-outline btn-sm" style="background:#25D366;color:#fff;border:none;" onclick="feeWA('inst',${s.id})">📲 مطالبة</button>`:''}</td></tr>`).join('')
+        <td>${s.status!=='paid'?`<button class="btn btn-outline btn-sm" style="background:#25D366;color:#fff;border:none;" onclick="feeWA('inst',${s.id})">📲 مطالبة</button> <button class="btn btn-outline btn-sm" style="background:#1a56b0;color:#fff;border:none;" onclick="feeMail('inst',${s.id})">📧</button>`:''}</td></tr>`).join('')
       + '</tbody></table></div>';
     if(c.unscheduled>0) h += `<div style="font-size:12px;color:#b36b00;margin-top:6px;">⚠️ ${money(c.unscheduled)} من الأتعاب غير مجدولة في دفعات.</div>`;
   }
@@ -6121,8 +6139,9 @@ function feeRenderDetail(){
   h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid #eee;">
     <button class="btn btn-outline btn-sm" onclick="feeOpenForm(${c.id})">✏️ تعديل</button>
     <button class="btn btn-outline btn-sm" onclick="feePrint([feeCur],feeCur.client_name)">🖨 كشف حساب</button>
-    ${c.remaining>0?`<button class="btn btn-outline btn-sm" style="background:#25D366;color:#fff;border:none;" onclick="feeWA('due')">📲 مطالبة ${c.late?'بالمتأخر':'بالمتبقي'}</button>`:''}
+    ${c.remaining>0?`<button class="btn btn-outline btn-sm" style="background:#25D366;color:#fff;border:none;" onclick="feeWA('due')">📲 مطالبة ${c.late?'بالمتأخر':'بالمتبقي'}</button><button class="btn btn-outline btn-sm" style="background:#1a56b0;color:#fff;border:none;" onclick="feeMail('due')">📧 مطالبة بالإيميل</button>`:''}
     <button class="btn btn-outline btn-sm" style="background:#25D366;color:#fff;border:none;" onclick="feeWA('statement')">📲 إرسال كشف الحساب</button>
+    <button class="btn btn-outline btn-sm" style="background:#1a56b0;color:#fff;border:none;" onclick="feeMail('statement')">📧 كشف الحساب بالإيميل</button>
     <span style="flex:1"></span><button class="btn btn-outline btn-sm" style="color:#c0392b;" onclick="feeDelete()">🗑 حذف العقد</button></div>`;
   document.getElementById('feeDBody').innerHTML = h;
 }
@@ -6245,6 +6264,12 @@ function feeWA(kind, instId){
   const msg = feeMsg(c, kind, instId);
   if(!ph){ try{ navigator.clipboard.writeText(msg); }catch(e){} toast('📋 ما فيه رقم هاتف للموكل — تم نسخ الرسالة. سجّل رقمه من صفحة الموكل.',true); return; }
   window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(msg),'_blank');
+}
+function feeMail(kind, instId){
+  const c = feeCur; const msg = feeMsg(c, kind, instId);
+  const subj = kind==='statement' ? 'كشف حساب الأتعاب' : 'مطالبة بالأتعاب';
+  if(!c.client_email){ try{ navigator.clipboard.writeText(msg); }catch(e){} toast('📋 ما فيه إيميل للموكل — تم نسخ الرسالة. أضف الإيميل من صفحة الموكل.',true); return; }
+  openMailCompose(c.client_email, subj+' — '+c.client_name, msg);
 }
 // ── طباعة كشف الحساب ──
 function feePrint(list, title){
