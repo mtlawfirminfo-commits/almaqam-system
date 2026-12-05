@@ -34,7 +34,7 @@ app.use(express.json({ limit: '20mb' }));
 // everything else returns 404 before express.static ever sees it.
 app.get('/', (req, res) => res.redirect('/almaqam.html'));
 
-const PUBLIC_FILE_ALLOWLIST = new Set(['almaqam.html', 'client-portal.html', 'sw.js', 'favicon.ico', 'manifest.json']);
+const PUBLIC_FILE_ALLOWLIST = new Set(['almaqam.html', 'client-portal.html', 'sign.html', 'sw.js', 'favicon.ico', 'manifest.json']);
 app.use((req, res, next) => {
   if (req.path === '/' ) return next();
   const filename = req.path.replace(/^\/+/, '');
@@ -354,6 +354,7 @@ async function initDB() {
     `);
   } catch (e) { console.error('session/postpone date correction failed:', e.message); }
 
+  await initEdocs();
   console.log('DB ready');
 }
 
@@ -1152,7 +1153,7 @@ app.get('/api/stats', auth, async (req, res) => {
 app.get('/api/settings', auth, async (req, res) => {
   const r = await pool.query('SELECT * FROM settings');
   const obj = {};
-  r.rows.forEach(row => obj[row.key] = { value: row.value, label: row.label });
+  r.rows.forEach(row => { if (row.key !== 'doc_letterhead') obj[row.key] = { value: row.value, label: row.label }; });
   res.json(obj);
 });
 app.put('/api/settings', auth, adminOnly, async (req, res) => {
@@ -2637,6 +2638,489 @@ async function saveFeeInner(db, id, v, userId) {
   await db.query('DELETE FROM fee_installments WHERE contract_id=$1', [id]);
   for (const [i, x] of v.insts.entries()) await db.query('INSERT INTO fee_installments (contract_id,seq,label,amount,due_date) VALUES ($1,$2,$3,$4,$5)', [id, i + 1, x.label, x.amount, x.due_date]);
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// المستندات الإلكترونية والتوقيع (عقود الأتعاب + لا مانع من التوكيل)
+// ═══════════════════════════════════════════════════════════════════════════
+const edCrypto = require('crypto');
+const ED_ASSET_KEYS = ['logo', 'signature', 'stamp', 'lawyer_card'];
+const ED_KUWAIT = (col) => `to_char(${col} AT TIME ZONE 'Asia/Kuwait','YYYY-MM-DD HH24:MI')`;
+
+const ED_DEFAULT_FEE = `## عقد اتفاق أتعاب محاماة
+
+إنه في يوم {{تاريخ_اليوم}} تم الاتفاق بين كل من:
+
+الطرف الأول: {{اسم_المكتب}} (المحامي)، ويمثله {{اسم_المحامي}}.
+الطرف الثاني (الموكل): {{اسم_الموكل}}، الرقم المدني / رقم الترخيص: {{الرقم_المدني}}، هاتف: {{الهاتف}}.
+
+## البند الأول: موضوع العقد
+يوكّل الطرف الثاني الطرف الأول في مباشرة القضايا والإجراءات التالية:
+{{القضايا}}
+
+## البند الثاني: الأتعاب
+اتفق الطرفان على أن إجمالي أتعاب الطرف الأول عن الموضوع أعلاه: {{اجمالي_الاتعاب}}.
+{{نسبة_التحصيل}}
+
+## البند الثالث: طريقة السداد
+يلتزم الطرف الثاني بسداد الأتعاب على النحو التالي:
+{{الدفعات}}
+
+## البند الرابع: المصروفات
+الرسوم القضائية والمصروفات الرسمية وأتعاب الخبراء وغيرها من النفقات غير داخلة في الأتعاب أعلاه، ويتحملها الطرف الثاني.
+
+## البند الخامس: التزامات الطرف الثاني
+يلتزم الطرف الثاني بتقديم جميع المستندات والمعلومات الصحيحة اللازمة لمباشرة الدعوى، وبمتابعة الطرف الأول وإبلاغه بأي مستجدات.
+
+## البند السادس: التزامات الطرف الأول
+يلتزم الطرف الأول ببذل العناية المهنية اللازمة في الدفاع عن مصالح الموكل وحفظ سرية بياناته، ولا يضمن نتيجة الدعوى لأنها من اختصاص القضاء.
+
+## البند السابع: الإنهاء
+لأي من الطرفين إنهاء هذا العقد بإخطار كتابي، ويستحق الطرف الأول أتعابه عن الأعمال المنجزة حتى تاريخ الإنهاء.
+
+## البند الثامن: القانون والاختصاص
+يخضع هذا العقد لقوانين دولة الكويت، وتختص محاكمها بالنظر في أي نزاع ينشأ عنه.
+
+حرر هذا العقد من نسخة إلكترونية واحدة موقعة من الطرفين، وهي حجة عليهما.`;
+
+const ED_DEFAULT_NOOBJ = `## إقرار بعدم الممانعة من التوكيل
+
+أقر أنا الموقّع أدناه: {{اسم_الموكل}}، الرقم المدني: {{الرقم_المدني}}، بأنه لا مانع لدي من قيام المحامي {{اسم_المحامي}} بالتوكيل في الموضوع التالي:
+
+الدعوى / الموضوع: {{الموضوع}}
+رقم القضية: {{رقم_القضية}}
+الجهة / المحكمة: {{المحكمة}}
+
+وأقر بأن هذا الإقرار صدر مني بكامل إرادتي وأهليتي، وأنني أرفقت صورة من بطاقتي المدنية، وأتحمل المسؤولية القانونية عن صحة ما ورد فيه.
+
+حرر في {{تاريخ_اليوم}}.`;
+
+async function initEdocs() {
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS edoc_templates (id SERIAL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS edoc_assets (key TEXT PRIMARY KEY, data TEXT, updated_at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS edocs (
+      id SERIAL PRIMARY KEY, client_id INTEGER, fee_contract_id INTEGER, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft', token TEXT UNIQUE, doc_hash TEXT, attach_card BOOLEAN DEFAULT FALSE,
+      lawyer_signed BOOLEAN DEFAULT FALSE, lawyer_signed_by TEXT, lawyer_signed_at TIMESTAMPTZ,
+      expires_at TIMESTAMPTZ, otp_hash TEXT, otp_expires TIMESTAMPTZ, otp_attempts INTEGER DEFAULT 0, verified_at TIMESTAMPTZ,
+      signer_civil_id TEXT, civil_match BOOLEAN, id_front TEXT, id_back TEXT, signature_img TEXT, signer_name TEXT,
+      first_opened_at TIMESTAMPTZ, signed_at TIMESTAMPTZ, signed_ip TEXT, signed_ua TEXT, sign_hash TEXT,
+      created_by INTEGER, created_at TIMESTAMPTZ DEFAULT NOW(), sent_at TIMESTAMPTZ)`,
+    `CREATE TABLE IF NOT EXISTS edoc_events (id SERIAL PRIMARY KEY, doc_id INTEGER, event TEXT, detail TEXT, ip TEXT, ua TEXT, at TIMESTAMPTZ DEFAULT NOW())`,
+    `CREATE INDEX IF NOT EXISTS edocs_client_idx ON edocs(client_id)`,
+    `CREATE INDEX IF NOT EXISTS edoc_events_doc_idx ON edoc_events(doc_id)`
+  ];
+  for (const s of stmts) { try { await pool.query(s); } catch (e) { console.error('edocs migration failed:', e.message); } }
+  try {
+    const c = await pool.query('SELECT COUNT(*) AS n FROM edoc_templates');
+    if (parseInt(c.rows[0].n) === 0) {
+      await pool.query('INSERT INTO edoc_templates (kind,name,body) VALUES ($1,$2,$3),($4,$5,$6)',
+        ['fee', 'عقد أتعاب (القالب الأساسي)', ED_DEFAULT_FEE, 'noobj', 'لا مانع من التوكيل (القالب الأساسي)', ED_DEFAULT_NOOBJ]);
+    }
+  } catch (e) { console.error('edocs seed failed:', e.message); }
+}
+
+// ── أدوات ──
+function edEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function edDigits(s) { return String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\D/g, ''); }
+function edSha(s) { return edCrypto.createHash('sha256').update(String(s)).digest('hex'); }
+function edDocNo(d) { const y = d.created_at ? String(new Date(d.created_at).getUTCFullYear()) : new Date().getUTCFullYear(); return `MQ-${y}-${String(d.id).padStart(4, '0')}`; }
+function edDocHash(d) { return edSha(JSON.stringify({ id: d.id, client_id: d.client_id, kind: d.kind, title: d.title, body: d.body })); }
+function edBodyHtml(body) {
+  return String(body || '').replace(/\r/g, '').split(/\n{2,}/).map(b => {
+    b = b.trim(); if (!b) return '';
+    // فقرة تبدأ بعنوان ثم نص: نفصل أسطر العناوين
+    return b.split('\n').reduce((acc, line) => {
+      if (/^##\s+/.test(line)) acc.push({ h: line.replace(/^##\s+/, '') });
+      else if (acc.length && acc[acc.length - 1].t !== undefined) acc[acc.length - 1].t.push(line);
+      else acc.push({ t: [line] });
+      return acc;
+    }, []).map(x => x.h !== undefined ? `<h3>${edEsc(x.h)}</h3>` : `<p>${edEsc(x.t.join('\n')).replace(/\n/g, '<br>')}</p>`).join('');
+  }).join('');
+}
+function edKd(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) + ' د.ك'; }
+const edHits = new Map();
+function edLimited(req, res, max) {
+  const ip = req.ip || 'x', now = Date.now(); let h = edHits.get(ip);
+  if (!h || now - h.t > 10 * 60 * 1000) h = { n: 0, t: now };
+  h.n++; edHits.set(ip, h);
+  if (edHits.size > 5000) edHits.clear();
+  if (h.n > (max || 120)) { res.status(429).json({ error: 'محاولات كثيرة، حاول بعد قليل' }); return true; }
+  return false;
+}
+async function edEvent(docId, event, detail, req) {
+  try { await pool.query('INSERT INTO edoc_events (doc_id,event,detail,ip,ua) VALUES ($1,$2,$3,$4,$5)', [docId, event, detail || null, req ? (req.ip || null) : null, req && req.headers ? String(req.headers['user-agent'] || '').slice(0, 300) : null]); } catch (e) { }
+}
+async function edContext() {
+  const assets = {}; for (const r of (await pool.query('SELECT key,data FROM edoc_assets')).rows) assets[r.key] = r.data;
+  const st = {}; for (const r of (await pool.query(`SELECT key,value FROM settings WHERE key LIKE 'office_%' OR key='doc_letterhead'`)).rows) st[r.key] = r.value;
+  let lh = {}; try { lh = JSON.parse(st.doc_letterhead || '{}') || {}; } catch (e) { }
+  return { assets, office: { name: st.office_name || 'مكتب المقام للمحاماة', phone: st.office_phone || '', email: st.office_email || '', address: st.office_address || '' }, lh };
+}
+function edIsImage(d, max) {
+  if (typeof d !== 'string' || d.length > (max || 4500000)) return false;
+  const m = d.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/); if (!m) return false;
+  const head = Buffer.from(m[2].slice(0, 24), 'base64');
+  if (m[1] === 'png') return head[0] === 0x89 && head[1] === 0x50;
+  if (m[1] === 'webp') return head.slice(0, 4).toString() === 'RIFF';
+  return head[0] === 0xff && head[1] === 0xd8;
+}
+
+const ED_CSS = `.edoc{font-family:'Tajawal','Cairo','Segoe UI',Tahoma,sans-serif;direction:rtl;color:#1f2937;background:#fff;max-width:794px;margin:0 auto;padding:34px 44px;line-height:2;font-size:15px;box-sizing:border-box}
+.edoc *{box-sizing:border-box}
+.edoc .hd{display:flex;align-items:center;gap:18px;padding-bottom:14px;border-bottom:3px solid #b08d45}
+.edoc .hd img{max-height:84px;max-width:150px;object-fit:contain}
+.edoc .hd .nm{flex:1}.edoc .hd .nm b{display:block;font-size:24px;color:#1b2a49;line-height:1.4}
+.edoc .hd .nm span{display:block;font-size:12.5px;color:#6b7280;line-height:1.7}
+.edoc .meta{display:flex;justify-content:space-between;font-size:12.5px;color:#6b7280;margin:10px 0 4px}
+.edoc h2.tt{text-align:center;color:#1b2a49;font-size:21px;margin:14px 0 8px}
+.edoc h3{color:#1b2a49;font-size:16px;margin:16px 0 2px;border-right:4px solid #b08d45;padding-right:10px}
+.edoc p{margin:4px 0;text-align:justify}
+.edoc .sig{display:flex;gap:24px;margin-top:30px;page-break-inside:avoid}
+.edoc .sig>div{flex:1;border:1px solid #d9dee8;border-radius:10px;padding:10px 14px;text-align:center;min-height:130px}
+.edoc .sig b{display:block;color:#1b2a49;font-size:13.5px}.edoc .sig small{color:#6b7280;font-size:12px}
+.edoc .sig img{max-height:76px;max-width:100%;display:block;margin:6px auto 0}
+.edoc .line{border-bottom:1px dashed #9ca3af;height:70px}
+.edoc .att{margin-top:22px;page-break-inside:avoid;text-align:center}.edoc .att img{max-width:100%;max-height:340px;border:1px solid #d9dee8;border-radius:8px}
+.edoc .ft{margin-top:26px;padding-top:8px;border-top:2px solid #b08d45;font-size:11.5px;color:#6b7280;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.edoc .cert{page-break-before:always;margin-top:34px}
+.edoc .cert table{width:100%;border-collapse:collapse;font-size:13px}
+.edoc .cert td{border:1px solid #d9dee8;padding:6px 10px;vertical-align:top;line-height:1.7}
+.edoc .cert td:first-child{background:#f4f1e8;width:32%;color:#1b2a49;font-weight:700}
+.edoc .cert .h{word-break:break-all;direction:ltr;text-align:left;font-family:monospace;font-size:11.5px}
+.edoc .cert .ids{display:flex;gap:12px;margin-top:10px}.edoc .cert .ids img{max-width:100%;max-height:240px;border:1px solid #d9dee8;border-radius:6px}
+.edoc .cert .ids div{flex:1;text-align:center;font-size:12px}
+.edoc .stamp-ok{display:inline-block;background:#e8f5ec;color:#166534;border:1px solid #86efac;border-radius:20px;padding:2px 12px;font-size:13px}
+@media print{.edoc{padding:0 6px;max-width:none}.noprint{display:none!important}@page{size:A4;margin:14mm}}`;
+
+function edRender(d, ctx, opt) {
+  opt = opt || {};
+  const A = ctx.assets, lh = ctx.lh, of = ctx.office;
+  const offName = of.name;
+  const sub = [of.address, of.phone ? 'هاتف: ' + of.phone : '', of.email, lh.license_no ? 'ترخيص: ' + lh.license_no : ''].filter(Boolean).map(edEsc).join(' · ');
+  const no = edDocNo(d);
+  const date = (d.created_k || '').slice(0, 10);
+  let html = `<div class="edoc"><div class="hd">${A.logo ? `<img src="${edEsc(A.logo)}" alt="">` : ''}<div class="nm"><b>${edEsc(offName)}</b>${lh.tagline ? `<span>${edEsc(lh.tagline)}</span>` : ''}<span>${sub}</span></div></div>`;
+  html += `<div class="meta"><span>رقم المستند: ${edEsc(no)}</span><span>التاريخ: ${edEsc(date)}</span></div>`;
+  html += `<h2 class="tt">${edEsc(d.title)}</h2>` + edBodyHtml(d.body);
+  const clientSig = d.signature_img
+    ? `<img src="${edEsc(d.signature_img)}" alt=""><small>${edEsc(d.signer_name || '')}</small><br><small>${edEsc(d.signed_k || '')}</small>`
+    : `<div class="line"></div>`;
+  const lawyerSig = d.lawyer_signed && (A.signature || A.stamp)
+    ? `${A.signature ? `<img src="${edEsc(A.signature)}" alt="">` : ''}${A.stamp ? `<img src="${edEsc(A.stamp)}" alt="">` : ''}<small>${edEsc(lh.lawyer_name || '')}</small>`
+    : `<div class="line"></div>`;
+  html += `<div class="sig"><div><b>الطرف الثاني (الموكل)</b>${clientSig}</div><div><b>${edEsc(lh.lawyer_title || 'المحامي')}</b>${lawyerSig}</div></div>`;
+  if (d.attach_card && A.lawyer_card) html += `<div class="att"><b style="color:#1b2a49">مرفق: بطاقة المحامي</b><br><img src="${edEsc(A.lawyer_card)}" alt=""></div>`;
+  html += `<div class="ft"><span>${edEsc(offName)}${lh.footer_note ? ' — ' + edEsc(lh.footer_note) : ''}</span><span>${edEsc(no)} · ${edEsc(date)}</span></div>`;
+  if (opt.certificate && d.signed_at) {
+    const ev = (opt.events || []).map(e => `<tr><td>${edEsc(e.at_k)}</td><td>${edEsc(e.label)}${e.detail ? ' — ' + edEsc(e.detail) : ''}</td></tr>`).join('');
+    html += `<div class="cert"><h2 class="tt">شهادة التوقيع الإلكتروني</h2><p style="text-align:center"><span class="stamp-ok">تم التوقيع إلكترونياً وقُفل المستند</span></p><table>
+      <tr><td>رقم المستند</td><td>${edEsc(no)}</td></tr><tr><td>عنوان المستند</td><td>${edEsc(d.title)}</td></tr>
+      <tr><td>الموكل (السجل)</td><td>${edEsc(d.client_name || '')}</td></tr><tr><td>اسم الموقّع</td><td>${edEsc(d.signer_name || '')}</td></tr>
+      <tr><td>الرقم المدني المُدخل</td><td>${edEsc(d.signer_civil_id || '')} — ${d.civil_match === true ? 'مطابق لسجل الموكل' : 'لا يوجد رقم مسجّل للمطابقة'}</td></tr>
+      <tr><td>التحقق برمز الهاتف</td><td>${edEsc(d.verified_k || '—')} (رمز أُرسل لرقم الموكل المسجّل)</td></tr>
+      <tr><td>أول فتح للرابط</td><td>${edEsc(d.opened_k || '—')}</td></tr><tr><td>وقت التوقيع (الكويت)</td><td>${edEsc(d.signed_k || '')}</td></tr>
+      <tr><td>عنوان IP</td><td>${edEsc(d.signed_ip || '')}</td></tr><tr><td>الجهاز / المتصفح</td><td style="direction:ltr;text-align:left">${edEsc(d.signed_ua || '')}</td></tr>
+      <tr><td>بصمة نص المستند (SHA-256)</td><td class="h">${edEsc(d.doc_hash || '')}</td></tr><tr><td>بصمة التوقيع (SHA-256)</td><td class="h">${edEsc(d.sign_hash || '')}</td></tr></table>
+      <h3>سجل الأحداث</h3><table>${ev}</table>
+      <p style="font-size:12px;color:#6b7280">أي تعديل على نص المستند بعد التوقيع يغيّر البصمة أعلاه، فيمكن التحقق من سلامته بإعادة حسابها.</p>`;
+    if (opt.ids) html += `<h3>صورتا البطاقة المدنية المرفقتان</h3><div class="ids"><div>${d.id_front ? `<img src="${edEsc(d.id_front)}" alt="">` : ''}<br>الوجه</div><div>${d.id_back ? `<img src="${edEsc(d.id_back)}" alt="">` : ''}<br>الظهر</div></div>`;
+    html += `</div>`;
+  }
+  html += `</div>`;
+  return `<style>${ED_CSS}</style>` + html;
+}
+const ED_EVENT_LABELS = { created: 'إنشاء المستند', sent: 'إرسال الرابط', opened: 'فتح الرابط', otp_issued: 'إصدار رمز تحقق', verified: 'نجاح التحقق (رقم مدني + رمز)', verify_failed: 'محاولة تحقق فاشلة', id_front: 'رفع صورة البطاقة (وجه)', id_back: 'رفع صورة البطاقة (ظهر)', signed: 'توقيع الموكل', revoked: 'إلغاء الرابط', lawyer_signed: 'تطبيق توقيع/ختم المحامي', lawyer_unsigned: 'إزالة توقيع المحامي', edited: 'تعديل نص المستند' };
+async function edLoadFull(id) {
+  const r = await pool.query(`SELECT d.*, ${ED_KUWAIT('d.created_at')} AS created_k, ${ED_KUWAIT('d.signed_at')} AS signed_k, ${ED_KUWAIT('d.verified_at')} AS verified_k,
+    ${ED_KUWAIT('d.first_opened_at')} AS opened_k, c.name AS client_name FROM edocs d LEFT JOIN clients c ON c.id=d.client_id WHERE d.id=$1`, [id]);
+  return r.rows[0];
+}
+async function edEvents(docId) {
+  return (await pool.query(`SELECT event, detail, ${ED_KUWAIT('at')} AS at_k FROM edoc_events WHERE doc_id=$1 ORDER BY id`, [docId])).rows
+    .map(e => ({ at_k: e.at_k, label: ED_EVENT_LABELS[e.event] || e.event, detail: e.detail }));
+}
+const ED_LIST_COLS = `d.id, d.client_id, d.fee_contract_id, d.kind, d.title, d.status, d.token, d.attach_card, d.lawyer_signed, d.signer_name, d.civil_match,
+  (d.verified_at IS NOT NULL) AS verified, (d.id_front IS NOT NULL) AS has_front, (d.id_back IS NOT NULL) AS has_back,
+  ${ED_KUWAIT('d.created_at')} AS created_k, ${ED_KUWAIT('d.sent_at')} AS sent_k, ${ED_KUWAIT('d.first_opened_at')} AS opened_k, ${ED_KUWAIT('d.signed_at')} AS signed_k,
+  ${ED_KUWAIT('d.expires_at')} AS expires_k, (d.expires_at IS NOT NULL AND d.expires_at < NOW()) AS expired, d.created_at`;
+function edListRow(r) { const { created_at, token, ...x } = r; x.doc_no = edDocNo({ id: r.id, created_at }); x.has_link = !!token; return x; }
+function edBase(req) { const h = req.headers || {}; const host = h['x-forwarded-host'] || h.host || ''; const proto = h['x-forwarded-proto'] || 'https'; return process.env.PUBLIC_BASE_URL || (host ? `${String(proto).split(',')[0]}://${host}` : ''); }
+
+// ── الإعدادات والقوالب (للمدير) ──
+app.get('/api/edocs/settings', auth, adminOnly, async (req, res) => {
+  try { const c = await edContext(); res.json({ office: c.office, letterhead: c.lh, assets: c.assets }); }
+  catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+app.put('/api/edocs/settings', auth, adminOnly, async (req, res) => {
+  try {
+    const b = req.body || {}, t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+    const o = b.office || {}, l = b.letterhead || {};
+    for (const [k, label, n] of [['office_name', 'اسم المكتب', 120], ['office_phone', 'هاتف المكتب', 60], ['office_email', 'البريد الإلكتروني', 120], ['office_address', 'العنوان', 250]]) {
+      if (o[k.replace('office_', '')] !== undefined) await pool.query(`INSERT INTO settings (key,value,label) VALUES ($1,$2,$3) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [k, t(o[k.replace('office_', '')], n), label]);
+    }
+    const lh = { license_no: t(l.license_no, 60), lawyer_name: t(l.lawyer_name, 100), lawyer_title: t(l.lawyer_title, 60), tagline: t(l.tagline, 150), footer_note: t(l.footer_note, 200) };
+    await pool.query(`INSERT INTO settings (key,value,label) VALUES ('doc_letterhead',$1,'ترويسة المستندات') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(lh)]);
+    await logAudit(req.user, 'تعديل ترويسة المستندات', 'مستند', 0, 'الترويسة');
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الحفظ' }); }
+});
+app.put('/api/edocs/assets/:key', auth, adminOnly, async (req, res) => {
+  try {
+    const key = req.params.key; if (!ED_ASSET_KEYS.includes(key)) return res.status(400).json({ error: 'نوع غير معروف' });
+    const data = req.body && req.body.data;
+    if (!edIsImage(data, 2500000)) return res.status(400).json({ error: 'الصورة غير صالحة (PNG أو JPG أو WEBP، حجم أقل من 1.8 ميجا)' });
+    await pool.query(`INSERT INTO edoc_assets (key,data) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET data=EXCLUDED.data, updated_at=NOW()`, [key, data]);
+    await logAudit(req.user, 'رفع صورة للمستندات: ' + key, 'مستند', 0, key);
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الحفظ' }); }
+});
+app.delete('/api/edocs/assets/:key', auth, adminOnly, async (req, res) => {
+  try { if (!ED_ASSET_KEYS.includes(req.params.key)) return res.status(400).json({ error: 'نوع غير معروف' });
+    await pool.query('DELETE FROM edoc_assets WHERE key=$1', [req.params.key]); await logAudit(req.user, 'حذف صورة للمستندات: ' + req.params.key, 'مستند', 0, req.params.key); res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'تعذر الحذف' }); }
+});
+app.get('/api/edoc-templates', auth, adminOnly, async (req, res) => {
+  try { const k = req.query.kind; const r = await pool.query(`SELECT id,kind,name,body FROM edoc_templates ${k ? 'WHERE kind=$1' : ''} ORDER BY id`, k ? [k] : []); res.json(r.rows); }
+  catch (e) { res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+app.post('/api/edoc-templates', auth, adminOnly, async (req, res) => {
+  try {
+    const b = req.body || {}; const kind = b.kind === 'noobj' ? 'noobj' : 'fee'; const name = String(b.name || '').trim().slice(0, 100); const body = String(b.body || '').trim();
+    if (!name || !body) return res.status(400).json({ error: 'الاسم والنص مطلوبين' });
+    const r = await pool.query('INSERT INTO edoc_templates (kind,name,body) VALUES ($1,$2,$3) RETURNING id', [kind, name, body.slice(0, 30000)]); res.status(201).json({ id: r.rows[0].id });
+  } catch (e) { res.status(500).json({ error: 'تعذر الحفظ' }); }
+});
+app.put('/api/edoc-templates/:id', auth, adminOnly, async (req, res) => {
+  try {
+    const b = req.body || {}; const name = String(b.name || '').trim().slice(0, 100); const body = String(b.body || '').trim();
+    if (!name || !body) return res.status(400).json({ error: 'الاسم والنص مطلوبين' });
+    await pool.query('UPDATE edoc_templates SET name=$1, body=$2 WHERE id=$3', [name, body.slice(0, 30000), parseInt(req.params.id) || 0]); res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'تعذر الحفظ' }); }
+});
+app.delete('/api/edoc-templates/:id', auth, adminOnly, async (req, res) => {
+  try { await pool.query('DELETE FROM edoc_templates WHERE id=$1', [parseInt(req.params.id) || 0]); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: 'تعذر الحذف' }); }
+});
+
+// ── المستندات (للمدير) ──
+app.get('/api/edocs', auth, adminOnly, async (req, res) => {
+  try {
+    const cid = parseInt(req.query.client_id) || 0;
+    const r = await pool.query(`SELECT ${ED_LIST_COLS} FROM edocs d ${cid ? 'WHERE d.client_id=$1' : ''} ORDER BY d.id DESC LIMIT 300`, cid ? [cid] : []);
+    res.json(r.rows.map(edListRow));
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+app.post('/api/edocs', auth, adminOnly, async (req, res) => {
+  try {
+    const b = req.body || {}; const kind = b.kind === 'noobj' ? 'noobj' : 'fee';
+    const cl = (await pool.query('SELECT * FROM clients WHERE id=$1', [parseInt(b.client_id) || 0])).rows[0];
+    if (!cl) return res.status(400).json({ error: 'الموكل غير موجود' });
+    let tpl = null;
+    if (b.template_id) tpl = (await pool.query('SELECT * FROM edoc_templates WHERE id=$1 AND kind=$2', [parseInt(b.template_id) || 0, kind])).rows[0];
+    if (!tpl) tpl = (await pool.query('SELECT * FROM edoc_templates WHERE kind=$1 ORDER BY id LIMIT 1', [kind])).rows[0];
+    const ctx = await edContext();
+    const today = localToday();
+    const vars = { 'اسم_الموكل': cl.name, 'الرقم_المدني': cl.civil_or_license || '', 'الهاتف': cl.phone || '', 'تاريخ_اليوم': today, 'اسم_المكتب': ctx.office.name, 'اسم_المحامي': ctx.lh.lawyer_name || '' };
+    let feeId = null, title = String(b.title || '').trim().slice(0, 150);
+    if (kind === 'fee') {
+      feeId = parseInt(b.fee_contract_id) || 0;
+      if (!feeId) return res.status(400).json({ error: 'اختر عقد الأتعاب (أنشئه أولاً من شاشة الأتعاب)' });
+      const fc = (await loadFeeContracts('WHERE f.id=$1 AND (f.client_id=$2 OR cl.parent_id=$2)', [feeId, cl.id]))[0];
+      if (!fc) return res.status(400).json({ error: 'عقد الأتعاب لا يخص هذا الموكل' });
+      vars['القضايا'] = fc.cases.length ? fc.cases.map(c => `- قضية رقم ${c.case_number}${c.case_type ? ' (' + c.case_type + ')' : ''}${c.opponent_name ? ' ضد ' + c.opponent_name : ''}`).join('\n') : '-';
+      vars['اجمالي_الاتعاب'] = Number(fc.total_fee) > 0 ? edKd(fc.total_fee) : 'تُحتسب بنسبة التحصيل فقط';
+      vars['نسبة_التحصيل'] = Number(fc.collection_pct) > 0 ? `يستحق الطرف الأول أيضاً نسبة ${fc.collection_pct}% من المبالغ التي يتم تحصيلها لصالح الموكل.` : '';
+      vars['الدفعات'] = fc.schedule && fc.schedule.length ? [...fc.schedule].sort((a, b) => a.seq - b.seq).map((s, i) => `- ${s.label}: ${edKd(s.amount)}${s.due_date ? ' بتاريخ ' + s.due_date : ''}`).join('\n') : 'تُسدد دفعة واحدة عند التوقيع.';
+      if (!title) title = fc.title || `عقد أتعاب — ${cl.name}`;
+    } else if (!title) title = 'إقرار لا مانع من التوكيل';
+    let body = String(b.body || '').trim() || (tpl ? tpl.body : '');
+    body = body.replace(/\{\{([^}]+)\}\}/g, (m, k) => vars[k.trim()] !== undefined ? vars[k.trim()] : m).replace(/\n{3,}/g, '\n\n');
+    const r = await pool.query(`INSERT INTO edocs (client_id,fee_contract_id,kind,title,body,attach_card,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [cl.id, feeId, kind, title, body, kind === 'noobj' && !!ctx.assets.lawyer_card, req.user.id]);
+    await edEvent(r.rows[0].id, 'created', null, req); await logAudit(req.user, 'إنشاء مستند إلكتروني', 'مستند', r.rows[0].id, title);
+    res.status(201).json({ id: r.rows[0].id });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الإنشاء' }); }
+});
+app.get('/api/edocs/:id', auth, adminOnly, async (req, res) => {
+  try {
+    const d = await edLoadFull(parseInt(req.params.id) || 0); if (!d) return res.status(404).json({ error: 'غير موجود' });
+    const { id_front, id_back, signature_img, otp_hash, ...x } = d;
+    x.doc_no = edDocNo(d); x.has_front = !!id_front; x.has_back = !!id_back; x.has_signature = !!signature_img; x.events = await edEvents(d.id);
+    x.url = d.token ? `${edBase(req)}/sign.html?t=${d.token}` : null;
+    x.civil_on_record = !!edDigits((await pool.query('SELECT civil_or_license FROM clients WHERE id=$1', [d.client_id])).rows[0]?.civil_or_license);
+    res.json(x);
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+app.put('/api/edocs/:id', auth, adminOnly, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id) || 0; const d = (await pool.query('SELECT id,status FROM edocs WHERE id=$1', [id])).rows[0];
+    if (!d) return res.status(404).json({ error: 'غير موجود' });
+    const b = req.body || {};
+    if (b.attach_card !== undefined) await pool.query('UPDATE edocs SET attach_card=$1 WHERE id=$2', [!!b.attach_card, id]);
+    if (b.body !== undefined || b.title !== undefined) {
+      if (!['draft', 'revoked'].includes(d.status)) return res.status(400).json({ error: 'النص مقفل بعد الإرسال. ألغِ الرابط أولاً أو أنشئ مستنداً جديداً' });
+      const title = String(b.title || '').trim().slice(0, 150), body = String(b.body || '').trim();
+      if (!title || !body) return res.status(400).json({ error: 'العنوان والنص مطلوبين' });
+      await pool.query('UPDATE edocs SET title=$1, body=$2 WHERE id=$3', [title, body.slice(0, 40000), id]);
+      await edEvent(id, 'edited', null, req);
+    }
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الحفظ' }); }
+});
+app.delete('/api/edocs/:id', auth, adminOnly, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id) || 0; const d = (await pool.query('SELECT status,title FROM edocs WHERE id=$1', [id])).rows[0];
+    if (!d) return res.status(404).json({ error: 'غير موجود' });
+    if (d.status === 'signed') return res.status(400).json({ error: 'لا يمكن حذف مستند موقّع' });
+    await pool.query('DELETE FROM edoc_events WHERE doc_id=$1', [id]); await pool.query('DELETE FROM edocs WHERE id=$1', [id]);
+    await logAudit(req.user, 'حذف مستند إلكتروني', 'مستند', id, d.title); res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'تعذر الحذف' }); }
+});
+app.post('/api/edocs/:id/send', auth, adminOnly, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id) || 0; const d = (await pool.query('SELECT * FROM edocs WHERE id=$1', [id])).rows[0];
+    if (!d) return res.status(404).json({ error: 'غير موجود' });
+    if (d.status === 'signed') return res.status(400).json({ error: 'المستند موقّع بالفعل' });
+    if (/\{\{[^}]*\}\}/.test(d.body)) return res.status(400).json({ error: 'في النص خانات فاضية بين {{ }} — عدّلها قبل الإرسال' });
+    const days = Math.min(Math.max(parseInt(req.body && req.body.days) || 30, 1), 90);
+    const token = (d.token && d.status !== 'revoked') ? d.token : edCrypto.randomBytes(24).toString('base64url');
+    const hash = edDocHash(d);
+    await pool.query(`UPDATE edocs SET token=$1, doc_hash=$2, status=CASE WHEN status='opened' THEN 'opened' ELSE 'sent' END, sent_at=COALESCE(sent_at,NOW()), expires_at=NOW()+($3||' days')::interval WHERE id=$4`, [token, hash, String(days), id]);
+    await edEvent(id, 'sent', `صلاحية ${days} يوم`, req); await logAudit(req.user, 'إرسال رابط توقيع', 'مستند', id, d.title);
+    res.json({ url: `${edBase(req)}/sign.html?t=${token}`, token });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الإرسال' }); }
+});
+app.post('/api/edocs/:id/otp', auth, adminOnly, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id) || 0; const d = (await pool.query('SELECT status FROM edocs WHERE id=$1', [id])).rows[0];
+    if (!d) return res.status(404).json({ error: 'غير موجود' });
+    if (!['sent', 'opened'].includes(d.status)) return res.status(400).json({ error: 'أرسل الرابط أولاً' });
+    const otp = String(edCrypto.randomInt(100000, 1000000));
+    await pool.query(`UPDATE edocs SET otp_hash=$1, otp_expires=NOW()+interval '30 minutes', otp_attempts=0, verified_at=NULL WHERE id=$2`, [edSha(otp + ':' + id + ':' + SECRET), id]);
+    await edEvent(id, 'otp_issued', null, req); res.json({ otp, minutes: 30 });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الإصدار' }); }
+});
+app.post('/api/edocs/:id/revoke', auth, adminOnly, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id) || 0; const d = (await pool.query('SELECT status,title FROM edocs WHERE id=$1', [id])).rows[0];
+    if (!d) return res.status(404).json({ error: 'غير موجود' }); if (d.status === 'signed') return res.status(400).json({ error: 'المستند موقّع' });
+    await pool.query(`UPDATE edocs SET status='revoked', otp_hash=NULL, verified_at=NULL WHERE id=$1`, [id]);
+    await edEvent(id, 'revoked', null, req); await logAudit(req.user, 'إلغاء رابط توقيع', 'مستند', id, d.title); res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'تعذر الإلغاء' }); }
+});
+app.post('/api/edocs/:id/lawyer-sign', auth, adminOnly, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id) || 0; const d = (await pool.query('SELECT title FROM edocs WHERE id=$1', [id])).rows[0];
+    if (!d) return res.status(404).json({ error: 'غير موجود' });
+    const apply = !(req.body && req.body.apply === false);
+    if (apply) {
+      const a = (await pool.query(`SELECT key FROM edoc_assets WHERE key IN ('signature','stamp')`)).rows;
+      if (!a.length) return res.status(400).json({ error: 'ارفع صورة التوقيع أو الختم أولاً من إعدادات المستندات' });
+      await pool.query('UPDATE edocs SET lawyer_signed=TRUE, lawyer_signed_by=$1, lawyer_signed_at=NOW() WHERE id=$2', [req.user.full_name, id]);
+    } else await pool.query('UPDATE edocs SET lawyer_signed=FALSE, lawyer_signed_by=NULL, lawyer_signed_at=NULL WHERE id=$1', [id]);
+    await edEvent(id, apply ? 'lawyer_signed' : 'lawyer_unsigned', req.user.full_name, req);
+    await logAudit(req.user, apply ? 'تطبيق توقيع المحامي' : 'إزالة توقيع المحامي', 'مستند', id, d.title); res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التنفيذ' }); }
+});
+app.get('/api/edocs/:id/html', auth, adminOnly, async (req, res) => {
+  try {
+    const d = await edLoadFull(parseInt(req.params.id) || 0); if (!d) return res.status(404).json({ error: 'غير موجود' });
+    const ctx = await edContext(); const events = await edEvents(d.id);
+    const body = edRender(d, ctx, { certificate: true, ids: true, events });
+    const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${edEsc(edDocNo(d))}</title><link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700&display=swap" rel="stylesheet"><style>body{margin:0;background:#eef0f4}.bar{position:sticky;top:0;background:#1b2a49;padding:10px;text-align:center}.bar button{background:#b08d45;color:#fff;border:0;border-radius:8px;padding:8px 22px;font-size:15px;cursor:pointer;font-family:inherit}@media print{body{background:#fff}.bar{display:none}}</style></head><body><div class="bar noprint"><button onclick="window.print()">طباعة / حفظ PDF</button></div>${body}</body></html>`;
+    res.json({ html });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+app.get('/api/edocs/:id/id/:side', auth, adminOnly, async (req, res) => {
+  try {
+    const col = req.params.side === 'back' ? 'id_back' : 'id_front';
+    const r = await pool.query(`SELECT ${col} AS img FROM edocs WHERE id=$1`, [parseInt(req.params.id) || 0]);
+    if (!r.rows[0] || !r.rows[0].img) return res.status(404).json({ error: 'غير موجود' }); res.json({ data: r.rows[0].img });
+  } catch (e) { res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+
+// ── صفحة التوقيع العامة (بدون تسجيل دخول — الرمز السري بالرابط) ──
+async function edByToken(req, res) {
+  const t = String(req.params.token || '');
+  if (!/^[A-Za-z0-9_-]{20,80}$/.test(t)) { res.status(404).json({ error: 'الرابط غير صحيح' }); return null; }
+  const d = (await pool.query(`SELECT d.*, ${ED_KUWAIT('d.created_at')} AS created_k, ${ED_KUWAIT('d.signed_at')} AS signed_k, c.name AS client_name, c.civil_or_license AS rec_civil,
+    (d.expires_at IS NOT NULL AND d.expires_at < NOW()) AS expired FROM edocs d LEFT JOIN clients c ON c.id=d.client_id WHERE d.token=$1`, [t])).rows[0];
+  if (!d || d.status === 'draft') { res.status(404).json({ error: 'الرابط غير صحيح' }); return null; }
+  if (d.status === 'revoked') { res.status(410).json({ error: 'تم إلغاء هذا الرابط من المكتب' }); return null; }
+  if (d.status !== 'signed' && d.expired) { res.status(410).json({ error: 'انتهت صلاحية الرابط، تواصل مع المكتب لإرسال رابط جديد' }); return null; }
+  return d;
+}
+function edPublicState(d) {
+  return { status: d.status, signed: d.status === 'signed', verified: !!d.verified_at, has_front: !!d.id_front, has_back: !!d.id_back, kind: d.kind, title: d.title, doc_no: edDocNo(d), client_name: d.client_name };
+}
+app.get('/api/sign/:token', async (req, res) => {
+  try {
+    if (edLimited(req, res)) return;
+    const d = await edByToken(req, res); if (!d) return;
+    if (d.status !== 'signed') {
+      await pool.query(`UPDATE edocs SET first_opened_at=COALESCE(first_opened_at,NOW()), status=CASE WHEN status='sent' THEN 'opened' ELSE status END WHERE id=$1`, [d.id]);
+      if (!d.first_opened_at) await edEvent(d.id, 'opened', null, req);
+    }
+    const ctx = await edContext();
+    res.json({ ...edPublicState(d), html: edRender(d, ctx, {}) });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التحميل' }); }
+});
+app.post('/api/sign/:token/verify', async (req, res) => {
+  try {
+    if (edLimited(req, res, 60)) return;
+    const d = await edByToken(req, res); if (!d) return;
+    if (d.status === 'signed') return res.status(400).json({ error: 'المستند موقّع مسبقاً' });
+    const civil = edDigits(req.body && req.body.civil_id), otp = edDigits(req.body && req.body.otp);
+    if (civil.length < 6 || otp.length !== 6) return res.status(400).json({ error: 'أدخل الرقم المدني ورمز التحقق (6 أرقام)' });
+    if (!d.otp_hash || !d.otp_expires || new Date(d.otp_expires) < new Date()) return res.status(400).json({ error: 'رمز التحقق غير موجود أو انتهى، اطلب رمزاً جديداً من المكتب' });
+    if ((d.otp_attempts || 0) >= 5) return res.status(429).json({ error: 'تجاوزت عدد المحاولات، اطلب رمزاً جديداً من المكتب' });
+    const rec = edDigits(d.rec_civil);
+    const a = Buffer.from(edSha(otp + ':' + d.id + ':' + SECRET)), b = Buffer.from(d.otp_hash);
+    const otpOk = a.length === b.length && edCrypto.timingSafeEqual(a, b);
+    const civilOk = !rec || rec === civil;
+    if (!otpOk || !civilOk) {
+      await pool.query('UPDATE edocs SET otp_attempts=COALESCE(otp_attempts,0)+1 WHERE id=$1', [d.id]);
+      await edEvent(d.id, 'verify_failed', null, req);
+      return res.status(400).json({ error: 'بيانات التحقق غير صحيحة' });
+    }
+    await pool.query('UPDATE edocs SET verified_at=NOW(), signer_civil_id=$1, civil_match=$2, otp_hash=NULL WHERE id=$3', [civil, rec ? true : null, d.id]);
+    await edEvent(d.id, 'verified', null, req); res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التحقق' }); }
+});
+app.post('/api/sign/:token/upload', async (req, res) => {
+  try {
+    if (edLimited(req, res, 60)) return;
+    const d = await edByToken(req, res); if (!d) return;
+    if (d.status === 'signed') return res.status(400).json({ error: 'المستند موقّع مسبقاً' });
+    if (!d.verified_at) return res.status(403).json({ error: 'أكمل التحقق أولاً' });
+    const side = req.body && req.body.side === 'back' ? 'back' : 'front', img = req.body && req.body.image;
+    if (!edIsImage(img, 4500000)) return res.status(400).json({ error: 'الصورة غير صالحة (JPG أو PNG)، أو حجمها كبير' });
+    await pool.query(`UPDATE edocs SET ${side === 'back' ? 'id_back' : 'id_front'}=$1 WHERE id=$2`, [img, d.id]);
+    await edEvent(d.id, side === 'back' ? 'id_back' : 'id_front', null, req); res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر الرفع' }); }
+});
+app.post('/api/sign/:token/sign', async (req, res) => {
+  try {
+    if (edLimited(req, res, 60)) return;
+    const d = await edByToken(req, res); if (!d) return;
+    if (d.status === 'signed') return res.status(400).json({ error: 'المستند موقّع مسبقاً' });
+    if (!d.verified_at) return res.status(403).json({ error: 'أكمل التحقق أولاً' });
+    if (!d.id_front || !d.id_back) return res.status(400).json({ error: 'أرفق صورة البطاقة المدنية (الوجه والظهر) قبل التوقيع' });
+    const b = req.body || {}; const sig = b.signature, name = String(b.signer_name || '').trim().slice(0, 100);
+    if (!b.agree) return res.status(400).json({ error: 'يجب الموافقة على الشروط' });
+    if (name.length < 3) return res.status(400).json({ error: 'اكتب اسمك الكامل' });
+    if (!/^data:image\/png;base64,/.test(String(sig || '')) || !edIsImage(sig, 900000) || String(sig).length < 1500) return res.status(400).json({ error: 'ارسم توقيعك في المربع' });
+    if (d.doc_hash !== edDocHash(d)) return res.status(409).json({ error: 'تغيّر نص المستند بعد الإرسال، تواصل مع المكتب' });
+    const ua = String(req.headers['user-agent'] || '').slice(0, 300), ip = req.ip || '';
+    const signHash = edSha([d.doc_hash, edSha(sig), d.signer_civil_id, name, new Date().toISOString()].join('|'));
+    const u = await pool.query(`UPDATE edocs SET status='signed', signature_img=$1, signer_name=$2, signed_at=NOW(), signed_ip=$3, signed_ua=$4, sign_hash=$5 WHERE id=$6 AND status IN ('sent','opened') RETURNING id`, [sig, name, ip, ua, signHash, d.id]);
+    if (!u.rows.length) return res.status(409).json({ error: 'تعذر التوقيع، حاول مرة أخرى' });
+    await edEvent(d.id, 'signed', null, req);
+    try { const admins = (await pool.query(`SELECT id FROM users WHERE role='admin' AND active=1`)).rows; for (const a of admins) sendPushToUser(a.id, { title: 'تم توقيع مستند', body: `${d.client_name || 'موكل'} وقّع: ${d.title}` }).catch(() => { }); } catch (e) { }
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'تعذر التوقيع' }); }
+});
 
 app.get('/api/fees/contracts', auth, adminOnly, async (req, res) => {
   try {

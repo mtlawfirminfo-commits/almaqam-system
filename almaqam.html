@@ -770,6 +770,10 @@ tr.st-done{border-right-color:var(--txt3) !important;opacity:.7;}
           <div class="card-header"><div class="card-title">💰 عقود الأتعاب</div></div>
           <div style="padding:14px 20px;" id="crmFeesBody"></div>
         </div>
+        <div class="card" id="crmDocsCard" style="margin-bottom:16px;display:none;">
+          <div class="card-header"><div class="card-title">📄 المستندات الإلكترونية</div></div>
+          <div style="padding:14px 20px;" id="crmDocsBody"></div>
+        </div>
         <div class="card crm-edit-only" id="crmPortalCard" style="margin-bottom:16px;display:none;">
           <div class="card-header"><div class="card-title">🔐 حساب بوابة الموكل</div></div>
           <div style="padding:14px 20px;" id="crmPortalBody"></div>
@@ -1733,6 +1737,45 @@ tr.st-done{border-right-color:var(--txt3) !important;opacity:.7;}
   <div class="modal" style="max-width:820px;">
     <div class="modal-header"><div class="modal-title" id="feeDTitle">عقد أتعاب</div><button class="modal-close" onclick="closeModal('feeDetailModal')">✕</button></div>
     <div class="modal-body" id="feeDBody"></div>
+  </div>
+</div>
+<div class="modal-overlay" id="edDetailModal">
+  <div class="modal" style="max-width:760px;">
+    <div class="modal-header"><div class="modal-title" id="edDTitle">📄 مستند</div><button class="modal-close" onclick="closeModal('edDetailModal')">✕</button></div>
+    <div class="modal-body" id="edDBody"></div>
+  </div>
+</div>
+<div class="modal-overlay" id="edNewModal">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-header"><div class="modal-title">📄 مستند جديد</div><button class="modal-close" onclick="closeModal('edNewModal')">✕</button></div>
+    <div class="modal-body"><div class="form-grid">
+      <div class="full"><label class="f-label">نوع المستند</label><select class="f-select" id="edNKind" onchange="edNewKind()"><option value="fee">عقد أتعاب</option><option value="noobj">لا مانع من التوكيل</option></select></div>
+      <div class="full" id="edNFeeBox"><label class="f-label">عقد الأتعاب (تُعبّأ بياناته تلقائياً)</label><select class="f-select" id="edNFee"></select></div>
+      <div class="full"><label class="f-label">القالب</label><select class="f-select" id="edNTpl"></select></div>
+      <div class="full"><label class="f-label">عنوان المستند (اختياري)</label><input class="f-input" id="edNTitle" placeholder="يُعبّأ تلقائياً"></div>
+    </div>
+    <div style="margin-top:14px;"><button class="btn btn-gold" onclick="edCreate()">إنشاء ومراجعة النص ←</button></div></div>
+  </div>
+</div>
+<div class="modal-overlay" id="edEditModal">
+  <div class="modal" style="max-width:820px;">
+    <div class="modal-header"><div class="modal-title">✏️ تعديل نص المستند</div><button class="modal-close" onclick="closeModal('edEditModal')">✕</button></div>
+    <div class="modal-body">
+      <label class="f-label">العنوان</label><input class="f-input" id="edETitle">
+      <label class="f-label" style="margin-top:10px;">النص — السطر الذي يبدأ بـ ## يصبح عنواناً، والسطر الفاضي يفصل الفقرات</label>
+      <textarea class="f-input" id="edEBody" style="min-height:360px;line-height:1.9;font-size:14px;"></textarea>
+      <div id="edEWarn" style="margin-top:6px;font-size:12px;color:#c0392b;"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
+        <button class="btn btn-gold" onclick="edSaveText()">💾 حفظ</button>
+        <button class="btn btn-outline" onclick="edSaveAsTpl()">📑 حفظ هذا النص كقالب جديد</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="edSetModal">
+  <div class="modal" style="max-width:820px;">
+    <div class="modal-header"><div class="modal-title">⚙️ إعدادات المستندات</div><button class="modal-close" onclick="closeModal('edSetModal')">✕</button></div>
+    <div class="modal-body" id="edSetBody"></div>
   </div>
 </div>
 <div class="modal-overlay" id="crmFormModal">
@@ -6053,8 +6096,8 @@ async function crmOpen(id){
         <button class="btn btn-outline btn-sm" onclick="crmOpen(${s.id})">فتح صفحتها</button></div>
         <div class="table-wrap"><table><thead><tr><th>رقم القضية</th><th>النوع</th><th>الخصم</th><th>المحكمة</th><th>الحالة</th></tr></thead><tbody>${crmCaseRows(sc)}</tbody></table></div></div>`;
     }).join('') : '';
-    crmRenderPortal(d); crmRenderFees(d);
-    document.querySelectorAll('.crm-edit-only:not(#crmPortalCard):not(#crmFeesCard)').forEach(b=>b.style.display = crmCanEdit() ? '' : 'none');
+    crmRenderPortal(d); crmRenderFees(d); crmRenderDocs(d);
+    document.querySelectorAll('.crm-edit-only:not(#crmPortalCard):not(#crmFeesCard):not(#crmDocsCard)').forEach(b=>b.style.display = crmCanEdit() ? '' : 'none');
   }catch(e){ if(e.message!=='auth') toast('⚠️ خطأ',true); }
 }
 // ═══════ الأتعاب (النظام الجديد) ═══════
@@ -6346,6 +6389,189 @@ async function crmRenderFees(d){
     + (arr.length?`<button class="btn btn-outline btn-sm" onclick="feePrint(window._crmFeeList,crmCurrentData.client.name)">🖨 كشف حساب الموكل</button>`:'')+`</div>`;
   document.getElementById('crmFeesBody').innerHTML = h;
 }
+
+// ═══════ المستندات الإلكترونية والتوقيع ═══════
+let edCur = null, edTpls = [], edSet = null;
+const ED_ST = {draft:['مسودة','#eee','#555'], sent:['أُرسل','#eef3fb','#1a56b0'], opened:['فُتح','#fff4e0','#b36b00'], signed:['وُقّع ✅','#e6f6ea','#1b7a3a'], revoked:['مُلغى','#fdecea','#c0392b']};
+function edBadge(d){ if(d.expired && !['signed','revoked','draft'].includes(d.status)) return '<span class="badge" style="background:#fdecea;color:#c0392b;">انتهت صلاحيته</span>'; const s=ED_ST[d.status]||[d.status,'#eee','#555']; return `<span class="badge" style="background:${s[1]};color:${s[2]};">${s[0]}</span>`; }
+function edKindName(k){ return k==='noobj' ? 'لا مانع من التوكيل' : 'عقد أتعاب'; }
+function edClient(){ return (crmCurrentData && crmCurrentData.client) || {}; }
+async function crmRenderDocs(d){
+  const card = document.getElementById('crmDocsCard'); if(!card) return;
+  if(!crmIsAdmin()){ card.style.display='none'; return; }
+  card.style.display='';
+  const c = d.client; const list = await api('GET','/api/edocs?client_id='+c.id);
+  const arr = Array.isArray(list) ? list : [];
+  let h = arr.length ? arr.map(x=>`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eee;cursor:pointer;" onclick="edOpen(${x.id})">
+      <div style="flex:1;min-width:170px;"><strong>${esc(x.title)}</strong><div style="font-size:12px;color:var(--txt3);">${edKindName(x.kind)} — ${esc(x.doc_no)} — ${x.status==='signed'?'وُقّع '+esc(x.signed_k):'أُنشئ '+esc((x.created_k||'').slice(0,10))}</div></div>${edBadge(x)}</div>`).join('')
+    : '<div style="color:var(--txt3);font-size:13px;">لا توجد مستندات إلكترونية لهذا الموكل.</div>';
+  h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;"><button class="btn btn-gold btn-sm" onclick="edNew()">➕ مستند جديد</button><button class="btn btn-outline btn-sm" onclick="edSettings()">⚙️ إعدادات المستندات والقوالب</button></div>`;
+  document.getElementById('crmDocsBody').innerHTML = h;
+}
+function edRefreshCard(){ if(typeof crmCurrentData!=='undefined' && crmCurrentData && document.getElementById('crmDetailPane').style.display==='block') crmRenderDocs(crmCurrentData); }
+// ── مستند جديد ──
+async function edNew(){
+  const c = edClient(); if(!c.id) return;
+  const fees = Array.isArray(window._crmFeeList) ? window._crmFeeList : (await api('GET','/api/fees/contracts?client_id='+c.id));
+  document.getElementById('edNFee').innerHTML = (Array.isArray(fees)&&fees.length) ? fees.map(f=>`<option value="${f.id}">${esc(f.cases.map(x=>x.case_number).join('، '))} — ${f.waiting_collection?'نسبة '+f.collection_pct+'%':money(f.due_total)}${f.client_id!==c.id?' ('+esc(f.client_name)+')':''}</option>`).join('') : '';
+  document.getElementById('edNKind').value='fee'; document.getElementById('edNTitle').value='';
+  await edNewKind(); openModal('edNewModal');
+}
+async function edNewKind(){
+  const k = document.getElementById('edNKind').value;
+  document.getElementById('edNFeeBox').style.display = k==='fee' ? '' : 'none';
+  const t = await api('GET','/api/edoc-templates?kind='+k); edTpls = Array.isArray(t)?t:[];
+  document.getElementById('edNTpl').innerHTML = edTpls.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');
+}
+async function edCreate(){
+  const c = edClient(), k = document.getElementById('edNKind').value;
+  if(k==='fee' && !document.getElementById('edNFee').value){ toast('أنشئ عقد أتعاب للموكل أولاً (من بطاقة عقود الأتعاب) ثم ارجع هنا',true); return; }
+  const r = await api('POST','/api/edocs',{client_id:c.id,kind:k,template_id:document.getElementById('edNTpl').value||null,fee_contract_id:document.getElementById('edNFee').value||null,title:document.getElementById('edNTitle').value});
+  if(r.error){ toast('⚠️ '+r.error,true); return; }
+  closeModal('edNewModal'); edRefreshCard(); await edOpen(r.id); edEditOpen();
+}
+// ── التفاصيل ──
+async function edOpen(id){
+  const d = await api('GET','/api/edocs/'+id); if(d.error){ toast('⚠️ '+d.error,true); return; }
+  edCur = d; edRenderDetail(); openModal('edDetailModal');
+}
+function edRenderDetail(){
+  const d = edCur, locked = !['draft','revoked'].includes(d.status), live = ['sent','opened'].includes(d.status);
+  document.getElementById('edDTitle').textContent = d.title;
+  const btn = (t,f,cls)=>`<button class="btn ${cls||'btn-outline'} btn-sm" onclick="${f}">${t}</button>`;
+  let a = [btn('👁 معاينة / طباعة PDF','edPrint()')];
+  if(!locked) a.push(btn('✏️ تعديل النص','edEditOpen()'));
+  if(d.kind==='noobj') a.push(btn(d.attach_card?'📎 إلغاء إرفاق الكرنيه':'📎 إرفاق كرنيه المحامي',`edToggleCard(${!d.attach_card})`));
+  a.push(btn(d.lawyer_signed?'🖋 إزالة توقيع/ختم المحامي':'🖋 تطبيق توقيع/ختم المحامي',`edLawyer(${!d.lawyer_signed})`));
+  if(d.status!=='signed'){
+    a.push(btn(d.url&&d.status!=='revoked'?'🔗 تجديد/إعادة الإرسال':'📤 إنشاء رابط التوقيع','edSend()','btn-gold'));
+    if(live){ a.push(btn('💬 إرسال بالواتساب','edShareWA()','btn-gold'), btn('📧 إرسال بالإيميل','edShareMail()'), btn('📋 نسخ الرابط','edCopy()'), btn('🔑 إصدار رمز تحقق','edOtp()','btn-gold'), btn('🚫 إلغاء الرابط','edRevoke()')); }
+  } else { a.push(btn('🪪 عرض صورتي البطاقة','edIds()')); }
+  if(d.status!=='signed') a.push(btn('🗑 حذف','edDelete()'));
+  const rows = [['الرقم',d.doc_no],['النوع',edKindName(d.kind)],['الحالة',edBadge(d)],['أُنشئ',d.created_k],['أُرسل',d.sent_k],['أول فتح',d.opened_k],['ينتهي الرابط',d.expires_k],
+    ['التحقق',d.verified_k?'تم '+d.verified_k:null],['الرقم المدني',d.signer_civil_id?(d.signer_civil_id+(d.civil_match?' ✓ مطابق للسجل':' (لا يوجد رقم مسجّل للمطابقة)')):null],
+    ['الموقّع',d.signer_name],['وقت التوقيع',d.signed_k],['IP',d.signed_ip],['توقيع المحامي',d.lawyer_signed?'مطبّق ('+esc(d.lawyer_signed_by||'')+')':'غير مطبّق']].filter(r=>r[1]);
+  let h = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${a.join('')}</div>`;
+  if(!d.civil_on_record && !locked) h += `<div style="background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:8px 12px;font-size:12.5px;margin-bottom:10px;">⚠️ الموكل ما عنده رقم مدني مسجّل، فلن تتم مطابقة الرقم الذي يدخله. سجّل رقمه من تعديل الموكل لتفعيل المطابقة.</div>`;
+  if(live) h += `<div id="edOtpBox" style="display:none;background:#eef7ee;border:1px solid #9bd3a4;border-radius:8px;padding:10px 12px;margin-bottom:10px;"></div>`;
+  h += `<div class="info-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;">${rows.map(([k,v])=>`<div class="info-item"><div class="key">${k}</div><div class="val">${(k==='الحالة'||k==='توقيع المحامي')?v:esc(v)}</div></div>`).join('')}</div>`;
+  if(d.sign_hash) h += `<div style="margin-top:10px;font-size:11px;color:var(--txt3);direction:ltr;text-align:left;word-break:break-all;">SHA-256 (document): ${esc(d.doc_hash)}<br>SHA-256 (signature): ${esc(d.sign_hash)}</div>`;
+  h += `<div style="margin-top:14px;font-weight:700;">سجل الأحداث</div><div style="font-size:12.5px;max-height:200px;overflow:auto;">${(d.events||[]).map(e=>`<div style="padding:3px 0;border-bottom:1px solid #f0f0f0;">${esc(e.at_k)} — ${esc(e.label)}${e.detail?' — '+esc(e.detail):''}</div>`).join('')}</div>`;
+  document.getElementById('edDBody').innerHTML = h;
+}
+async function edReload(){ if(!edCur) return; const d = await api('GET','/api/edocs/'+edCur.id); if(!d.error){ edCur=d; edRenderDetail(); } edRefreshCard(); }
+function edOffice(){ try{ return (officeSettings && officeSettings.office_name && officeSettings.office_name.value) || 'مكتب المقام للمحاماة'; }catch(e){ return 'مكتب المقام للمحاماة'; } }
+async function edSend(){
+  const r = await api('POST','/api/edocs/'+edCur.id+'/send',{days:30});
+  if(r.error){ toast('⚠️ '+r.error,true); return; }
+  toast('✅ تم إنشاء رابط التوقيع (صالح 30 يوماً)'); await edReload();
+}
+function edLinkMsg(){
+  const c = edClient();
+  return `السلام عليكم ${c.name||''}،\nنرفق لكم رابط ${edCur.title} للاطلاع والتوقيع إلكترونياً:\n${edCur.url}\n\nللتوقيع تحتاج: الرقم المدني + رمز تحقق نرسله لكم + صورة البطاقة المدنية (وجه وظهر).\n${edOffice()}`;
+}
+function edShareWA(){
+  const c = edClient(), ph = waPhone(c.phone), msg = edLinkMsg();
+  if(!ph){ try{ navigator.clipboard.writeText(msg); }catch(e){} toast('📋 ما فيه رقم هاتف للموكل — تم نسخ الرسالة',true); return; }
+  window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(msg),'_blank');
+}
+function edShareMail(){
+  const c = edClient(), msg = edLinkMsg();
+  if(!c.email){ try{ navigator.clipboard.writeText(msg); }catch(e){} toast('📋 ما فيه إيميل للموكل — تم نسخ الرسالة',true); return; }
+  openMailCompose(c.email, edCur.title+' — '+edOffice(), msg);
+}
+function edCopy(){ try{ navigator.clipboard.writeText(edCur.url); toast('📋 تم نسخ الرابط'); }catch(e){ prompt('انسخ الرابط',edCur.url); } }
+async function edOtp(){
+  const r = await api('POST','/api/edocs/'+edCur.id+'/otp',{}); if(r.error){ toast('⚠️ '+r.error,true); return; }
+  const c = edClient(), ph = waPhone(c.phone);
+  const msg = `رمز التحقق للتوقيع على "${edCur.title}": ${r.otp}\nصالح ${r.minutes} دقيقة. لا تشاركه مع أي شخص.\n${edOffice()}`;
+  const box = document.getElementById('edOtpBox'); box.style.display='';
+  box.innerHTML = `<div>رمز التحقق: <b style="font-size:24px;letter-spacing:4px;direction:ltr;display:inline-block;">${r.otp}</b> <span style="font-size:12px;color:var(--txt3);">(صالح ${r.minutes} دقيقة — يُستخدم مرة واحدة)</span></div>
+    <div style="margin-top:8px;"><button class="btn btn-gold btn-sm" id="edOtpWA">💬 إرسال الرمز للموكل بالواتساب</button> <span style="font-size:12px;color:var(--txt3);">${ph?'':'⚠️ ما فيه رقم مسجّل — انسخ الرمز'}</span></div>`;
+  document.getElementById('edOtpWA').onclick=()=>{ if(!ph){ try{ navigator.clipboard.writeText(msg); }catch(e){} toast('📋 تم نسخ الرسالة',true); return; } window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(msg),'_blank'); };
+  edReload2();
+}
+async function edReload2(){ const d = await api('GET','/api/edocs/'+edCur.id); if(!d.error){ edCur=d; } }
+async function edRevoke(){ if(!confirm('إلغاء رابط التوقيع؟ لن يعمل الرابط الحالي، وتقدر تنشئ رابطاً جديداً.')) return; const r = await api('POST','/api/edocs/'+edCur.id+'/revoke',{}); if(r.error){ toast('⚠️ '+r.error,true); return; } toast('تم إلغاء الرابط'); await edReload(); }
+async function edDelete(){ if(!confirm('حذف هذا المستند نهائياً؟')) return; const r = await api('DELETE','/api/edocs/'+edCur.id); if(r.error){ toast('⚠️ '+r.error,true); return; } closeModal('edDetailModal'); toast('✅ تم الحذف'); edRefreshCard(); }
+async function edLawyer(apply){ const r = await api('POST','/api/edocs/'+edCur.id+'/lawyer-sign',{apply}); if(r.error){ toast('⚠️ '+r.error,true); return; } toast(apply?'✅ تم تطبيق توقيع/ختم المحامي':'تمت الإزالة'); await edReload(); }
+async function edToggleCard(v){ const r = await api('PUT','/api/edocs/'+edCur.id,{attach_card:v}); if(r.error){ toast('⚠️ '+r.error,true); return; } await edReload(); }
+async function edPrint(){
+  const w = window.open('','_blank'); if(!w){ toast('المتصفح منع النافذة — اسمح بالنوافذ المنبثقة',true); return; }
+  const r = await api('GET','/api/edocs/'+edCur.id+'/html'); if(r.error){ w.close(); toast('⚠️ '+r.error,true); return; }
+  w.document.write(r.html); w.document.close();
+}
+async function edIds(){
+  const w = window.open('','_blank'); if(!w){ toast('المتصفح منع النافذة — اسمح بالنوافذ المنبثقة',true); return; }
+  const [a,b] = await Promise.all([api('GET','/api/edocs/'+edCur.id+'/id/front'), api('GET','/api/edocs/'+edCur.id+'/id/back')]);
+  w.document.write(`<!doctype html><html dir="rtl"><meta charset="utf-8"><title>البطاقة المدنية</title><body style="font-family:Tahoma;text-align:center"><h3>البطاقة المدنية — ${esc(edCur.signer_name||'')}</h3>${a.data?`<p>الوجه</p><img src="${a.data}" style="max-width:90%">`:''}${b.data?`<p>الظهر</p><img src="${b.data}" style="max-width:90%">`:''}</body></html>`); w.document.close();
+}
+// ── تعديل النص ──
+function edEditOpen(){
+  document.getElementById('edETitle').value = edCur.title; document.getElementById('edEBody').value = edCur.body;
+  document.getElementById('edEBody').oninput = edWarn; edWarn(); openModal('edEditModal');
+}
+function edWarn(){ const m = document.getElementById('edEBody').value.match(/\{\{[^}]*\}\}/g); document.getElementById('edEWarn').textContent = m ? 'خانات تحتاج تعبئة قبل الإرسال: '+[...new Set(m)].join('  ') : ''; }
+async function edSaveText(){
+  const r = await api('PUT','/api/edocs/'+edCur.id,{title:document.getElementById('edETitle').value,body:document.getElementById('edEBody').value});
+  if(r.error){ toast('⚠️ '+r.error,true); return; } closeModal('edEditModal'); toast('✅ تم الحفظ'); await edReload();
+}
+async function edSaveAsTpl(){
+  const name = prompt('اسم القالب الجديد؟'); if(!name) return;
+  const r = await api('POST','/api/edoc-templates',{kind:edCur.kind,name,body:document.getElementById('edEBody').value});
+  if(r.error){ toast('⚠️ '+r.error,true); return; } toast('✅ تم حفظ القالب — تلقاه في قائمة القوالب عند إنشاء مستند جديد');
+}
+// ── الإعدادات والقوالب ──
+const ED_ASSETS = [['logo','شعار المكتب'],['signature','توقيع المحامي'],['stamp','ختم المكتب (اختياري)'],['lawyer_card','صورة كرنيه المحامي']];
+async function edSettings(){
+  const s = await api('GET','/api/edocs/settings'); if(s.error){ toast('⚠️ '+s.error,true); return; }
+  edSet = s; const t = await api('GET','/api/edoc-templates'); edTpls = Array.isArray(t)?t:[];
+  const l = s.letterhead||{}, o = s.office||{};
+  document.getElementById('edSetBody').innerHTML = `
+    <div style="font-weight:700;margin-bottom:6px;">ترويسة المستندات</div>
+    <div style="font-size:12px;color:var(--txt3);margin-bottom:8px;">اسم المكتب والهاتف والعنوان والإيميل تؤخذ من «إعدادات المكتب»: ${esc(o.name)} — ${esc(o.phone)} — ${esc(o.address)}</div>
+    <div class="form-grid">
+      <div><label class="f-label">اسم المحامي</label><input class="f-input" id="edLhName" value="${escAttr(l.lawyer_name||'')}"></div>
+      <div><label class="f-label">صفة المحامي (تظهر فوق التوقيع)</label><input class="f-input" id="edLhTitle" value="${escAttr(l.lawyer_title||'')}" placeholder="المحامي / الطرف الأول"></div>
+      <div><label class="f-label">رقم الترخيص</label><input class="f-input" id="edLhLic" value="${escAttr(l.license_no||'')}"></div>
+      <div><label class="f-label">سطر تحت اسم المكتب</label><input class="f-input" id="edLhTag" value="${escAttr(l.tagline||'')}" placeholder="محامون ومستشارون قانونيون"></div>
+      <div class="full"><label class="f-label">نص أسفل الصفحة</label><input class="f-input" id="edLhFoot" value="${escAttr(l.footer_note||'')}"></div>
+    </div>
+    <button class="btn btn-gold btn-sm" style="margin-top:8px;" onclick="edSaveLh()">💾 حفظ الترويسة</button>
+    <div style="font-weight:700;margin:18px 0 6px;">الصور</div>
+    ${ED_ASSETS.map(([k,n])=>`<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #eee;"><div style="width:110px;height:60px;border:1px dashed #ccc;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#fafafa;">${s.assets[k]?`<img src="${s.assets[k]}" style="max-width:100%;max-height:100%;">`:'<span style="font-size:11px;color:#aaa;">لا توجد</span>'}</div>
+      <div style="flex:1;"><b>${n}</b></div><label class="btn btn-outline btn-sm" style="cursor:pointer;">رفع<input type="file" accept="image/*" style="display:none;" onchange="edUpAsset('${k}',this)"></label>${s.assets[k]?`<button class="btn btn-outline btn-sm" onclick="edDelAsset('${k}')">حذف</button>`:''}</div>`).join('')}
+    <div style="font-weight:700;margin:18px 0 6px;">القوالب</div>
+    <div style="font-size:12px;color:var(--txt3);margin-bottom:6px;">الخانات المتاحة: {{اسم_الموكل}} {{الرقم_المدني}} {{الهاتف}} {{تاريخ_اليوم}} {{اسم_المكتب}} {{اسم_المحامي}} — وللأتعاب: {{القضايا}} {{اجمالي_الاتعاب}} {{نسبة_التحصيل}} {{الدفعات}}. أي خانة أخرى (مثل {{الموضوع}}) تعبّيها يدوياً في كل مستند.</div>
+    <select class="f-select" id="edTSel" onchange="edTplPick()"><option value="">— قالب جديد —</option>${edTpls.map(x=>`<option value="${x.id}">${edKindName(x.kind)} — ${esc(x.name)}</option>`).join('')}</select>
+    <div class="form-grid" style="margin-top:8px;"><div><label class="f-label">اسم القالب</label><input class="f-input" id="edTName"></div><div><label class="f-label">النوع</label><select class="f-select" id="edTKind"><option value="fee">عقد أتعاب</option><option value="noobj">لا مانع من التوكيل</option></select></div></div>
+    <textarea class="f-input" id="edTBody" style="min-height:260px;margin-top:8px;line-height:1.9;font-size:14px;"></textarea>
+    <div style="display:flex;gap:6px;margin-top:8px;"><button class="btn btn-gold btn-sm" onclick="edTplSave()">💾 حفظ القالب</button><button class="btn btn-outline btn-sm" onclick="edTplDel()">🗑 حذف القالب</button></div>`;
+  openModal('edSetModal');
+}
+function edTplPick(){ const id = parseInt(document.getElementById('edTSel').value)||0; const t = edTpls.find(x=>x.id===id); document.getElementById('edTName').value = t?t.name:''; document.getElementById('edTBody').value = t?t.body:''; if(t) document.getElementById('edTKind').value = t.kind; }
+async function edTplSave(){
+  const id = parseInt(document.getElementById('edTSel').value)||0, body = {kind:document.getElementById('edTKind').value,name:document.getElementById('edTName').value,body:document.getElementById('edTBody').value};
+  const r = id ? await api('PUT','/api/edoc-templates/'+id,body) : await api('POST','/api/edoc-templates',body);
+  if(r.error){ toast('⚠️ '+r.error,true); return; } toast('✅ تم حفظ القالب'); edSettings();
+}
+async function edTplDel(){ const id = parseInt(document.getElementById('edTSel').value)||0; if(!id) return; if(!confirm('حذف القالب؟ المستندات المنشأة منه ما تتأثر.')) return; await api('DELETE','/api/edoc-templates/'+id); toast('تم الحذف'); edSettings(); }
+async function edSaveLh(){
+  const r = await api('PUT','/api/edocs/settings',{letterhead:{lawyer_name:document.getElementById('edLhName').value,lawyer_title:document.getElementById('edLhTitle').value,license_no:document.getElementById('edLhLic').value,tagline:document.getElementById('edLhTag').value,footer_note:document.getElementById('edLhFoot').value}});
+  if(r.error){ toast('⚠️ '+r.error,true); return; } toast('✅ تم حفظ الترويسة');
+}
+function edImg(file, key){
+  return new Promise((res,rej)=>{ const img=new Image(), u=URL.createObjectURL(file);
+    img.onload=()=>{ const M = key==='lawyer_card'?1100:600, k=Math.min(1,M/Math.max(img.width,img.height)); const c=document.createElement('canvas'); c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+      const x=c.getContext('2d'); if(key==='lawyer_card'){ x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); } x.drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(u); res(key==='lawyer_card'?c.toDataURL('image/jpeg',0.85):c.toDataURL('image/png')); };
+    img.onerror=()=>rej(new Error('bad')); img.src=u; });
+}
+async function edUpAsset(key, inp){
+  const f = inp.files[0]; if(!f) return;
+  try{ const d = await edImg(f,key); const r = await api('PUT','/api/edocs/assets/'+key,{data:d}); if(r.error){ toast('⚠️ '+r.error,true); return; } toast('✅ تم الرفع'); edSettings(); }
+  catch(e){ toast('⚠️ تعذر قراءة الصورة',true); }
+}
+async function edDelAsset(key){ if(!confirm('حذف الصورة؟')) return; await api('DELETE','/api/edocs/assets/'+key); edSettings(); }
 
 // ── حساب البوابة المربوط بسجل الموكل ──
 function crmRenderPortal(d){

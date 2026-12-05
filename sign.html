@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>توقيع مستند — مكتب المقام للمحاماة</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef0f4;font-family:'Tajawal','Segoe UI',Tahoma,sans-serif;color:#1f2937;font-size:16px;line-height:1.8}
+.top{background:#1b2a49;color:#fff;padding:14px 16px;text-align:center;border-bottom:3px solid #b08d45}
+.top b{font-size:18px}.top small{display:block;opacity:.8;font-size:13px}
+.wrap{max-width:820px;margin:0 auto;padding:14px}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 6px rgba(0,0,0,.07)}
+.card h2{margin:0 0 6px;font-size:18px;color:#1b2a49}
+.steps{display:flex;gap:6px;margin-bottom:12px}
+.steps div{flex:1;text-align:center;font-size:12.5px;padding:6px 2px;border-radius:8px;background:#dde1ea;color:#6b7280}
+.steps .on{background:#b08d45;color:#fff;font-weight:700}.steps .done{background:#1b2a49;color:#fff}
+.docbox{max-height:62vh;overflow:auto;border:1px solid #d9dee8;border-radius:10px;background:#fff}
+.docbox .edoc{padding:18px 16px;font-size:14.5px}
+label{display:block;font-weight:700;margin:12px 0 4px;color:#1b2a49}
+input[type=text],input[type=tel],input[type=number]{width:100%;padding:12px;border:1.5px solid #cbd2de;border-radius:10px;font-size:18px;font-family:inherit;letter-spacing:1px}
+.btn{display:block;width:100%;background:#1b2a49;color:#fff;border:0;border-radius:12px;padding:14px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;margin-top:14px}
+.btn:disabled{background:#aab1c0;cursor:not-allowed}.btn.gold{background:#b08d45}.btn.light{background:#e5e8ef;color:#1b2a49}
+.err{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;margin-top:12px;display:none}
+.note{background:#fff8e6;border:1px solid #f0d58a;border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0}
+.chk{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-weight:500}.chk input{width:22px;height:22px;margin-top:5px;flex:none}
+.up{border:2px dashed #b08d45;border-radius:12px;padding:14px;text-align:center;margin-top:10px;background:#fffdf7}
+.up img{max-width:100%;max-height:170px;border-radius:8px;margin-top:8px;display:none}
+.up .ok{color:#166534;font-weight:700;display:none}
+.pad{border:2px solid #1b2a49;border-radius:12px;background:#fff;touch-action:none;width:100%;height:190px;display:block}
+.center{text-align:center}.hide{display:none!important}
+.big{font-size:54px;line-height:1}
+@media print{.top,.steps,.btn,.noprint{display:none!important}body{background:#fff}.docbox{max-height:none;overflow:visible;border:0}}
+</style>
+</head>
+<body>
+<div class="top"><b id="offName">مكتب المقام للمحاماة</b><small>توقيع مستند إلكتروني</small></div>
+<div class="wrap">
+  <div id="msg" class="card center hide"></div>
+  <div id="app" class="hide">
+    <div class="steps" id="steps"><div>١ القراءة</div><div>٢ التحقق</div><div>٣ البطاقة</div><div>٤ التوقيع</div></div>
+
+    <div id="s1" class="card">
+      <h2 id="dtitle"></h2>
+      <div class="docbox" id="docbox"><div id="dochtml"></div><div id="endMark" style="height:2px"></div></div>
+      <div class="chk"><input type="checkbox" id="readChk" disabled><label for="readChk" style="margin:0;font-weight:500">قرأت المستند كاملاً وفهمت ما فيه</label></div>
+      <div class="note" id="scrollNote">مرّر المستند حتى النهاية لتفعيل الموافقة.</div>
+      <button class="btn" id="to2" disabled>متابعة</button>
+    </div>
+
+    <div id="s2" class="card hide">
+      <h2>التحقق من هويتك</h2>
+      <div class="note">اطلب <b>رمز التحقق</b> من المكتب، وسيصلك على الواتساب على رقمك المسجّل لدينا.</div>
+      <label>الرقم المدني</label><input type="tel" id="civil" inputmode="numeric" autocomplete="off" placeholder="الرقم المدني">
+      <label>رمز التحقق (6 أرقام)</label><input type="tel" id="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
+      <div class="err" id="e2"></div>
+      <button class="btn" id="do2">تحقق</button>
+    </div>
+
+    <div id="s3" class="card hide">
+      <h2>صورة البطاقة المدنية</h2>
+      <div class="note" id="idNote">أرفق صورة واضحة للبطاقة المدنية: <b>الوجه والظهر</b>. لا يمكن إكمال التوقيع قبل رفعهما.</div>
+      <div class="up"><b>وجه البطاقة</b><br><input type="file" accept="image/*" capture="environment" id="f1"><div class="ok" id="ok1">✓ تم الرفع</div><img id="p1" alt=""></div>
+      <div class="up"><b>ظهر البطاقة</b><br><input type="file" accept="image/*" capture="environment" id="f2"><div class="ok" id="ok2">✓ تم الرفع</div><img id="p2" alt=""></div>
+      <div class="err" id="e3"></div>
+      <button class="btn" id="to4" disabled>متابعة</button>
+    </div>
+
+    <div id="s4" class="card hide">
+      <h2>التوقيع</h2>
+      <label>اسمك الكامل</label><input type="text" id="sname" placeholder="الاسم الثلاثي" autocomplete="name">
+      <label>وقّع بإصبعك داخل المربع</label>
+      <canvas class="pad" id="pad"></canvas>
+      <button class="btn light" id="clr" style="margin-top:8px;padding:9px">مسح التوقيع</button>
+      <div class="chk"><input type="checkbox" id="agree"><label for="agree" style="margin:0;font-weight:500">أقر بأنني قرأت المستند وأوافق على جميع بنوده، وأن هذا التوقيع الإلكتروني بمثابة توقيعي بخط يدي.</label></div>
+      <div class="err" id="e4"></div>
+      <button class="btn gold" id="do4">توقيع وإرسال</button>
+    </div>
+  </div>
+
+  <div id="done" class="card center hide">
+    <div class="big">✅</div><h2>تم التوقيع بنجاح</h2>
+    <p>وصلت نسختك الموقّعة إلى المكتب. شكراً لك.</p>
+    <button class="btn light noprint" id="seeDoc">عرض المستند الموقّع</button>
+    <div id="signedDoc" class="docbox hide" style="margin-top:12px"></div>
+    <button class="btn noprint hide" id="prt">طباعة / حفظ PDF</button>
+  </div>
+</div>
+<script>
+(function(){
+const T=new URLSearchParams(location.search).get('t')||'';
+const $=id=>document.getElementById(id);
+let state=null, curStep=1;
+function msg(t){ $('app').classList.add('hide'); $('done').classList.add('hide'); const m=$('msg'); m.innerHTML=t; m.classList.remove('hide'); }
+async function api(path,body){
+  try{
+    const r=await fetch('/api/sign/'+encodeURIComponent(T)+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+    let j={}; try{ j=await r.json(); }catch(e){}
+    return {ok:r.ok,status:r.status,data:j};
+  }catch(e){ return {ok:false,status:0,data:{error:'تعذر الاتصال بالإنترنت، حاول مرة أخرى'}}; }
+}
+function err(id,t){ const e=$(id); e.textContent=t; e.style.display=t?'block':'none'; }
+function setStep(n){
+  curStep=n;
+  [...$('steps').children].forEach((c,i)=>{ c.className=i+1<n?'done':(i+1===n?'on':''); });
+  ['s1','s2','s3','s4'].forEach((s,i)=>$(s).classList.toggle('hide',i+1!==n));
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function showDone(html){
+  $('app').classList.add('hide'); $('msg').classList.add('hide'); $('done').classList.remove('hide');
+  $('seeDoc').onclick=()=>{ $('signedDoc').innerHTML=html; $('signedDoc').classList.remove('hide'); $('prt').classList.remove('hide'); $('seeDoc').classList.add('hide'); };
+  $('prt').onclick=()=>window.print();
+}
+async function init(){
+  if(!T) return msg('الرابط غير صحيح.');
+  const r=await api('');
+  if(!r.ok) return msg('<h2>'+(r.status===410?'الرابط غير متاح':'تعذر فتح المستند')+'</h2><p>'+(r.data.error||'الرابط غير صحيح')+'</p>');
+  state=r.data; document.title=state.title+' — توقيع';
+  if(state.signed) return showDone(state.html);
+  $('app').classList.remove('hide'); $('dtitle').textContent=state.title; $('dochtml').innerHTML=state.html;
+  if(state.kind==='noobj') $('idNote').innerHTML='<b>مهم:</b> يجب إرفاق صورة من <b>بطاقتك المدنية (الوجه والظهر)</b> مع هذا النموذج، ولا يكتمل التوقيع بدونها.';
+  if(state.has_front){ mark(1); } if(state.has_back){ mark(2); }
+  setStep(state.verified?(state.has_front&&state.has_back?4:3):1);
+  watchEnd();
+}
+function watchEnd(){
+  const enable=()=>{ $('readChk').disabled=false; $('scrollNote').classList.add('hide'); };
+  const box=$('docbox');
+  const chk=()=>{ if(box.scrollTop+box.clientHeight>=box.scrollHeight-8) enable(); };
+  box.addEventListener('scroll',chk); setTimeout(chk,400);
+  $('readChk').onchange=()=>{ $('to2').disabled=!$('readChk').checked; };
+}
+$('to2').onclick=()=>setStep(state.verified?(state.has_front&&state.has_back?4:3):2);
+$('do2').onclick=async()=>{
+  err('e2',''); const b=$('do2'); b.disabled=true;
+  const r=await api('/verify',{civil_id:$('civil').value,otp:$('otp').value});
+  b.disabled=false;
+  if(!r.ok) return err('e2',r.data.error||'تعذر التحقق');
+  state.verified=true; setStep(3);
+};
+function mark(n){ $('ok'+n).style.display='block'; if(n===1)state.has_front=true; else state.has_back=true; $('to4').disabled=!(state.has_front&&state.has_back); }
+function compress(file){
+  return new Promise((res,rej)=>{
+    const img=new Image(), u=URL.createObjectURL(file);
+    img.onload=()=>{ const M=1500, k=Math.min(1,M/Math.max(img.width,img.height)); const c=document.createElement('canvas'); c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg',0.82)); };
+    img.onerror=()=>rej(new Error('bad')); img.src=u;
+  });
+}
+function bindUp(n,side){
+  $('f'+n).onchange=async(e)=>{
+    const f=e.target.files[0]; if(!f) return; err('e3','');
+    try{
+      const d=await compress(f); const p=$('p'+n); p.src=d; p.style.display='block';
+      const r=await api('/upload',{side,image:d});
+      if(!r.ok) return err('e3',r.data.error||'تعذر الرفع');
+      mark(n);
+    }catch(x){ err('e3','تعذر قراءة الصورة، جرّب صورة أخرى'); }
+  };
+}
+bindUp(1,'front'); bindUp(2,'back');
+$('to4').onclick=()=>setStep(4);
+// ── لوحة التوقيع ──
+const pad=$('pad'), ctx=pad.getContext('2d'); let drawing=false, strokes=0;
+function fit(){ const r=pad.getBoundingClientRect(), d=window.devicePixelRatio||1; pad.width=r.width*d; pad.height=r.height*d; ctx.setTransform(d,0,0,d,0,0); ctx.lineWidth=2.6; ctx.lineCap='round'; ctx.lineJoin='round'; ctx.strokeStyle='#0b1b3a'; strokes=0; }
+function pt(e){ const r=pad.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+pad.addEventListener('pointerdown',e=>{ drawing=true; pad.setPointerCapture(e.pointerId); const p=pt(e); ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x+.1,p.y+.1); ctx.stroke(); strokes++; e.preventDefault(); });
+pad.addEventListener('pointermove',e=>{ if(!drawing) return; const p=pt(e); ctx.lineTo(p.x,p.y); ctx.stroke(); strokes++; e.preventDefault(); });
+['pointerup','pointercancel','pointerleave'].forEach(ev=>pad.addEventListener(ev,()=>{ drawing=false; }));
+$('clr').onclick=()=>{ fit(); };
+const sObs=new MutationObserver(()=>{ if(!$('s4').classList.contains('hide')) fit(); }); sObs.observe($('s4'),{attributes:true,attributeFilter:['class']});
+$('do4').onclick=async()=>{
+  err('e4','');
+  if(strokes<12) return err('e4','ارسم توقيعك داخل المربع');
+  if($('sname').value.trim().length<3) return err('e4','اكتب اسمك الكامل');
+  if(!$('agree').checked) return err('e4','يجب الموافقة على الإقرار');
+  const b=$('do4'); b.disabled=true; b.textContent='جاري الإرسال...';
+  const r=await api('/sign',{signature:pad.toDataURL('image/png'),agree:true,signer_name:$('sname').value.trim()});
+  if(!r.ok){ b.disabled=false; b.textContent='توقيع وإرسال'; return err('e4',r.data.error||'تعذر التوقيع'); }
+  const g=await api(''); showDone(g.ok?g.data.html:'');
+};
+init();
+})();
+</script>
+</body>
+</html>
